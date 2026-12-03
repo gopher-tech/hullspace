@@ -1,0 +1,27 @@
+[package]
+name = "hullspace-app"
+description = "hullspace desktop app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+# Test-only: lets tests/ui.py script the real window. Never enabled in release builds.
+e2e = []
+
+[lib]
+name = "hullspace_app_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+anyhow.workspace = true
+hullspace-core.workspace = true
+libc = "0.2"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSURL", "NSString", "NSError", "NSValue", "NSObject"] }
+serde.workspace = true
+serde_json.workspace = true
+tauri = { version = "2", features = ["tray-icon", "image-png"] }

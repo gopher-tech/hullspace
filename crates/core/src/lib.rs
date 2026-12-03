@@ -1,0 +1,24 @@
+//! hullspace core: read-only scanning plus consent-gated actions.
+//!
+//! Everything that changes the disk is `pub(crate)` and reachable only through
+//! [`consent::ConsentGate`], so every front end gets the same safety rules.
+
+pub mod backup;
+pub mod caches;
+pub mod clean;
+pub mod consent;
+pub mod detect;
+pub mod git;
+pub mod health;
+pub mod ledger;
+pub mod migrate;
+pub mod npm;
+pub mod pnpm_migrate;
+pub mod policy;
+pub mod quarantine;
+pub mod repro;
+pub mod scan;
+pub mod security;
+pub mod size;
+pub mod util;
+pub mod worktrees;

@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+# wt — git worktrees that don't eat the disk.
+#
+#   wt new <branch> [base]   create ../<repo>-wt-<branch>, then seed heavy folders from the main checkout
+#                            as APFS clones (instant, ~0 extra space until files change):
+#                              - Unity Library/ (skipped while the editor has the main project open)
+#                              - npm/yarn node_modules/ (pnpm/bun share a store already: run their install)
+#   wt rm <path|branch>      remove a worktree ONLY if git calls it clean, every commit is on a remote or
+#                            merged, it isn't locked, and nothing is running inside it. Never --force.
+#   wt ls                    list worktrees (git worktree list)
+#
+# Venvs and Rust target/ are not cloned: venvs embed absolute paths, and cargo fingerprints do too
+# (sccache already shares Rust compilation across worktrees).
+set -euo pipefail
+
+die() { echo "wt: $*" >&2; exit 1; }
+main_checkout() { git worktree list --porcelain | awk 'NR==1 && /^worktree /{print substr($0,10)}'; }
+slug() { echo "$1" | tr '/ ' '--' | tr -cd '[:alnum:]._-'; }
+
+clone_dir() { # src dst: APFS clone; refuses to fall back to a real copy. Returns 0 only if it cloned.
+  local src=$1 dst=$2
+  [ -e "$dst" ] && { echo "  skip $dst (exists)"; return 1; }
+  mkdir -p "$(dirname "$dst")"
+  if cp -c -R "$src" "$dst" 2>/dev/null; then echo "  cloned ${dst#"$WT"/}"; return 0; fi
+  rm -rf "$dst"; echo "  couldn't clone ${src#"$MAIN"/} (different volume?); install it normally"; return 1
+}
+
+# Ignored files git would delete with the worktree that aren't rebuildable (.env, local databases, keys).
+local_only_ignored() {
+  git -C "$1" status --porcelain --ignored=matching --untracked-files=normal | sed -n 's/^!! //p' |
+    while IFS= read -r p; do
+      t=${p%/}; last=${t##*/}
+      case "$last" in
+        node_modules|target|.next|dist|build|out|.turbo|venv|.venv|__pycache__|.DS_Store|.pytest_cache|.mypy_cache|\
+        .ruff_cache|coverage|.expo|.svelte-kit|.parcel-cache|.gradle|Pods|Library|Temp|Logs|obj|.build|.dart_tool|\
+        *.pyc|*.log|*.tsbuildinfo) ;;
+        *) echo "$p" ;;
+      esac
+    done
+}
+
+seed() {
+  # Unity projects: Assets/ + ProjectSettings/ProjectVersion.txt
+  while IFS= read -r pv; do
+    local proj=${pv%/ProjectSettings/ProjectVersion.txt} rel
+    rel=${proj#"$MAIN"}; rel=${rel#/}
+    [ -d "$proj/Library" ] || continue
+    if [ -e "$proj/Library/EditorInstance.json" ] || [ -e "$proj/Temp/UnityLockfile" ]; then
+      echo "  skip ${rel:-.}/Library: Unity has the main project open (close it and run: wt seed)"; continue
+    fi
+    [ -d "$WT/${rel:+$rel/}Assets" ] || continue
+    # Clean the editor state out of the fresh clone only; an existing Library may be open in Unity.
+    if clone_dir "$proj/Library" "$WT/${rel:+$rel/}Library"; then
+      rm -rf "$WT/${rel:+$rel/}Library/Temp" "$WT/${rel:+$rel/}Library/EditorInstance.json" 2>/dev/null || true
+    fi
+  done < <(find "$MAIN" -maxdepth 4 -path '*/ProjectSettings/ProjectVersion.txt' -not -path '*/node_modules/*' -not -path '*/.claude/worktrees/*' 2>/dev/null)
+
+  # JS projects with an installed node_modules next to a lockfile
+  while IFS= read -r nm; do
+    local proj=${nm%/node_modules} rel
+    rel=${proj#"$MAIN"}; rel=${rel#/}
+    [ -f "$WT/${rel:+$rel/}package.json" ] || continue
+    if [ -d "$nm/.pnpm" ] || [ -f "$nm/.modules.yaml" ]; then
+      echo "  ${rel:-.}: pnpm shares its store already; run: (cd ${rel:-.} && pnpm install --prefer-offline)"; continue
+    fi
+    clone_dir "$nm" "$WT/${rel:+$rel/}node_modules" || true
+    for lock in package-lock.json yarn.lock bun.lock; do
+      if [ -f "$proj/$lock" ] && ! cmp -s "$proj/$lock" "$WT/${rel:+$rel/}$lock"; then
+        echo "  ${rel:-.}: $lock differs from main; run your install there"
+      fi
+    done
+  done < <(find "$MAIN" -maxdepth 4 -type d -name node_modules -prune -not -path '*/.claude/worktrees/*' 2>/dev/null)
+}
+
+cmd=${1:-}; shift || true
+case "$cmd" in
+  new)
+    branch=${1:?usage: wt new <branch> [base]}; base=${2:-}
+    MAIN=$(main_checkout) || die "not in a git repo"; [ -n "$MAIN" ] || die "not in a git repo"
+    WT="$(dirname "$MAIN")/$(basename "$MAIN")-wt-$(slug "$branch")"
+    [ -e "$WT" ] && die "$WT already exists"
+    if git -C "$MAIN" show-ref --verify --quiet "refs/heads/$branch"; then
+      git -C "$MAIN" worktree add -q "$WT" "$branch"
+    else
+      git -C "$MAIN" worktree add -q -b "$branch" "$WT" ${base:+"$base"}
+    fi
+    echo "created $WT [$branch]"; seed; echo "cd $WT" ;;
+  seed)
+    WT=$(git rev-parse --show-toplevel); MAIN=$(main_checkout)
+    [ "$WT" = "$MAIN" ] && die "run inside a linked worktree, not the main checkout"; seed ;;
+  rm)
+    target=${1:?usage: wt rm <path|branch>}
+    MAIN=$(main_checkout) || die "not in a git repo"
+    if [ -d "$target" ]; then WT=$(cd "$target" && pwd -P); else
+      WT=$(git -C "$MAIN" worktree list --porcelain | awk -v b="refs/heads/$target" '/^worktree /{p=substr($0,10)} $0=="branch "b{print p}')
+    fi
+    [ -n "$WT" ] && [ -d "$WT" ] || die "no worktree for $target"
+    [ "$WT" = "$(cd "$MAIN" && pwd -P)" ] && die "that's the main checkout"
+    [ -n "$(git -C "$WT" status --porcelain)" ] && die "$WT has uncommitted or untracked files; commit or move them first"
+    # git worktree remove deletes ignored files without asking.
+    lo=$(local_only_ignored "$WT") || die "couldn't list ignored files in $WT"
+    if [ -n "$lo" ]; then
+      echo "$lo" | head -10 | sed 's/^/  /' >&2
+      die "$WT has ignored files that exist only here (above). Move them out first, or use \`hullspace worktrees --remove\`, which keeps the whole worktree in quarantine"
+    fi
+    br=$(git -C "$WT" symbolic-ref -q --short HEAD) || br=""
+    head=$(git -C "$WT" rev-parse --verify HEAD) || die "couldn't read HEAD of $WT"
+    unpushed=$(git -C "$WT" rev-list "$head" --not --remotes) || die "couldn't check push state of $WT"
+    if [ -n "$unpushed" ]; then
+      # Merged into the main checkout's branch, main or master counts as safe. Each name is resolved
+      # as a real local branch in the main repo; never the worktree's own branch or a bare HEAD.
+      merged=no
+      for into in "$(git -C "$MAIN" symbolic-ref -q --short HEAD || true)" main master; do
+        [ -n "$into" ] && [ "$into" != "$br" ] || continue
+        ref=$(git -C "$MAIN" rev-parse -q --verify "refs/heads/$into^{commit}") || continue
+        git -C "$MAIN" merge-base --is-ancestor "$head" "$ref" && { merged=yes; break; }
+      done
+      [ $merged = yes ] || die "${br:-detached HEAD $head} has commits that are on no remote and not merged; push or merge first"
+    fi
+    # Capture first: an early-exiting grep in a pipefail pipeline would make this check silently pass.
+    cwds=$(lsof -a -d cwd -u "$(id -u)" -F n 2>/dev/null | sed -n 's/^n//p') || true
+    while IFS= read -r c; do
+      case "$c" in "$WT"|"$WT"/*) die "a process is running inside $WT" ;; esac
+    done <<<"$cwds"
+    git -C "$MAIN" worktree remove "$WT" && echo "removed $WT${br:+ (branch $br kept)}" ;;
+  ls)
+    git worktree list ;;
+  *) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+esac

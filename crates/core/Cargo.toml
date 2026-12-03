@@ -1,0 +1,19 @@
+[package]
+name = "hullspace-core"
+description = "Scanning, safety rules and consent-gated actions for hullspace"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+libc = "0.2"
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml = "0.8"
+ureq = { version = "2", features = ["json"] }
+walkdir = "2"
+
+[dev-dependencies]
+tempfile = "3"
