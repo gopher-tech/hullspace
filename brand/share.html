@@ -1,0 +1,40 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+*{box-sizing:border-box;margin:0}
+body{width:1200px;height:630px;overflow:hidden;font-family:-apple-system,"SF Pro Display",system-ui;color:#e8eaed;
+ background:radial-gradient(700px 500px at 85% 20%,rgba(79,143,247,.20),transparent 70%),radial-gradient(600px 400px at 10% 110%,rgba(63,211,122,.10),transparent 70%),#0a0c10}
+.l{position:absolute;left:72px;top:64px;width:520px}
+.brand{display:flex;align-items:center;gap:14px;font-size:30px;font-weight:650;letter-spacing:-.3px}
+h1{margin-top:58px;font-size:62px;line-height:1.06;font-weight:750;letter-spacing:-2px}
+h1 span{background:linear-gradient(90deg,#6aa5ff,#4f8ff7);-webkit-background-clip:text;color:transparent}
+p{margin-top:26px;font-size:25px;line-height:1.4;color:#9aa3af}
+.foot{position:absolute;left:72px;bottom:56px;font:500 17px "SF Mono",ui-monospace,monospace;letter-spacing:1.5px;color:#6b7280}
+.card{position:absolute;right:64px;top:70px;width:500px;border:1px solid #232833;border-radius:18px;background:#11141b;box-shadow:0 30px 80px rgba(0,0,0,.5)}
+.bar{display:flex;gap:8px;padding:16px 18px;border-bottom:1px solid #1d222b}.bar i{width:12px;height:12px;border-radius:50%}
+.hd{display:flex;justify-content:space-between;align-items:center;padding:18px 22px 10px;font-size:20px;font-weight:650}
+.badge{font-size:13px;font-weight:600;color:#3fd37a;border:1px solid rgba(63,211,122,.4);border-radius:8px;padding:5px 9px}
+.row{display:flex;justify-content:space-between;padding:11px 22px;font:15.5px "SF Mono",ui-monospace,monospace;color:#c9ced6;border-top:1px solid #181c24}
+.row b{color:#e8eaed;font-weight:600}.row s{text-decoration:none;color:#f0b44c}
+.tot{padding:14px 22px;font-size:15px;color:#9aa3af;border-top:1px solid #1d222b}
+.cf{margin:4px 22px 22px;display:flex;gap:12px}
+.in{flex:1;border:1px solid #2b3240;border-radius:10px;padding:12px 14px;font:15px "SF Mono",ui-monospace,monospace;color:#e8eaed}
+.in u{text-decoration:none;color:#6b7280}
+.btn{border-radius:10px;padding:12px 18px;background:#4f8ff7;color:#fff;font-size:15px;font-weight:650}
+</style></head><body>
+<div class="l">
+ <div class="brand"><img src="hullspace.svg" width="54" height="54" style="margin:-6px">Hullspace</div>
+ <h1>Your agents filled the disk.<br><span>Get it back.</span></h1>
+ <p>Find build output, stale worktrees and caches. Clean them without losing work.</p>
+</div>
+<div class="foot">FREE &amp; OPEN SOURCE / MACOS / HULLSPACE.APP</div>
+<div class="card">
+ <div class="bar"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i></div>
+ <div class="hd">Move 5 items to quarantine<span class="badge">RESTORABLE</span></div>
+ <div class="row"><span>webapp/viewer/target</span><b>3.6 GB</b></div>
+ <div class="row"><span>shop/node_modules</span><b>2.8 GB</b></div>
+ <div class="row"><span>blog/.next</span><b>2.6 GB</b></div>
+ <div class="row"><span>wt-feature-login</span><b>1.9 GB</b></div>
+ <div class="row"><span>notebooks/venv <s>caution</s></span><b>2.1 GB</b></div>
+ <div class="tot">13.0 GB · kept on this disk until you purge</div>
+ <div class="cf"><div class="in">yes<u>|</u></div><div class="btn">Move to quarantine</div></div>
+</div>
+</body></html>
