@@ -3,65 +3,144 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Hullspace: get your disk back from dev builds, safely</title>
-<meta name="description" content="Hullspace finds the build folders, dependencies, worktrees and caches filling your Mac, and frees the space without losing work. Quarantine first, backups before delete. Free and open source.">
-<meta property="og:title" content="Hullspace: get your disk back from dev builds, safely">
-<meta property="og:description" content="Quarantine first, backups before delete. Free and open source for macOS.">
+<title>Hullspace: your agents filled the disk. Get it back.</title>
+<meta name="description" content="Hullspace finds the build output, dependencies, stale worktrees and caches filling your Mac, shows what each frees, and clears them in one pass. Free and open source.">
+<meta property="og:title" content="Hullspace: your agents filled the disk. Get it back.">
+<meta property="og:description" content="Find build output, stale worktrees and caches. Clean them without losing work. Free and open source for macOS.">
 <meta property="og:image" content="https://hullspace.app/img/og.png">
+<meta property="og:url" content="https://hullspace.app/">
 <meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://hullspace.app/">
 <link rel="icon" type="image/svg+xml" href="img/hullspace-small.svg">
 <link rel="apple-touch-icon" href="img/hullspace.svg">
 <style>
-  :root { --bg:#0b0c0f; --panel:#14161b; --line:#23262e; --text:#e8eaed; --muted:#9aa0aa; --accent:#4f8ff7; --ok:#3fb950; --warn:#e3a33b; }
-  * { box-sizing:border-box; margin:0; padding:0; }
-  body { background:var(--bg); color:var(--text); font:16px/1.6 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif; -webkit-font-smoothing:antialiased; }
-  a { color:inherit; }
-  .wrap { max-width:1080px; margin:0 auto; padding:0 24px; }
-  nav { display:flex; align-items:center; gap:24px; padding:20px 0; }
-  nav .brand { display:flex; align-items:center; gap:10px; font-weight:650; font-size:18px; text-decoration:none; }
-  nav .links { margin-left:auto; display:flex; gap:22px; font-size:14px; color:var(--muted); }
-  nav .links a { text-decoration:none; } nav .links a:hover { color:var(--text); }
-  svg.i { width:20px; height:20px; flex:none; stroke:currentColor; fill:none; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
-  header { padding:72px 0 40px; text-align:center; }
-  h1 { font-size:clamp(34px,5.5vw,56px); line-height:1.08; letter-spacing:-.02em; font-weight:700; }
-  h1 span { color:var(--accent); }
-  .lede { max-width:640px; margin:20px auto 0; color:var(--muted); font-size:19px; }
-  .cta { display:flex; gap:12px; justify-content:center; margin-top:32px; flex-wrap:wrap; }
-  .btn { display:inline-flex; align-items:center; gap:8px; padding:12px 20px; border-radius:10px; font-weight:600; text-decoration:none; font-size:15px; }
-  .btn.primary { background:var(--accent); color:#fff; } .btn.primary:hover { filter:brightness(1.08); }
-  .btn.ghost { border:1px solid var(--line); background:var(--panel); } .btn.ghost:hover { border-color:#3a3f4a; }
-  .fine { margin-top:14px; font-size:13px; color:var(--muted); }
-  .shot { margin:48px auto 0; border:1px solid var(--line); border-radius:14px; overflow:hidden; box-shadow:0 30px 80px rgba(0,0,0,.55); }
-  .shot img { display:block; width:100%; height:auto; }
-  section { padding:80px 0 0; }
-  h2 { font-size:30px; letter-spacing:-.01em; line-height:1.2; }
-  .sub { color:var(--muted); margin-top:10px; max-width:640px; }
-  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:16px; margin-top:32px; }
-  .card { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:22px; }
-  .card h3 { display:flex; align-items:center; gap:10px; font-size:16px; margin-bottom:8px; }
-  .card h3 svg { color:var(--accent); }
-  .card p { color:var(--muted); font-size:15px; }
-  .steps { counter-reset:s; display:grid; gap:12px; margin-top:28px; }
-  .step { display:grid; grid-template-columns:44px 1fr; gap:14px; align-items:start; background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:18px 20px; }
-  .step::before { counter-increment:s; content:counter(s); width:32px; height:32px; border-radius:50%; display:grid; place-items:center; background:#1d2330; color:var(--accent); font-weight:700; }
-  .step b { display:block; } .step span { color:var(--muted); font-size:15px; }
-  .split { display:grid; grid-template-columns:1fr 1fr; gap:40px; align-items:center; margin-top:32px; }
-  .split .shot { margin:0; }
-  ul.checks { list-style:none; display:grid; gap:12px; }
-  ul.checks li { display:flex; gap:10px; color:var(--muted); font-size:15px; }
-  ul.checks li svg { color:var(--ok); margin-top:2px; }
-  ul.checks li b { color:var(--text); font-weight:600; }
-  .plans { display:grid; grid-template-columns:1fr 1fr; gap:16px; margin-top:32px; }
-  .plan { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:28px; }
-  .plan h3 { font-size:20px; } .plan .price { color:var(--muted); margin:4px 0 18px; }
-  .plan.soon { border-style:dashed; }
-  .tag { display:inline-block; font-size:12px; font-weight:600; padding:2px 8px; border-radius:99px; background:#1d2330; color:var(--accent); margin-left:8px; vertical-align:middle; }
-  pre { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:16px 18px; overflow-x:auto; font:14px/1.6 "SF Mono", ui-monospace, Menlo, monospace; color:#c9d1d9; margin-top:20px; }
-  pre .c { color:#6e7681; }
-  footer { margin-top:96px; padding:32px 0 48px; border-top:1px solid var(--line); color:var(--muted); font-size:14px; display:flex; gap:20px; flex-wrap:wrap; }
-  footer a { text-decoration:none; } footer a:hover { color:var(--text); }
-  footer .r { margin-left:auto; }
-  @media (max-width:760px) { .split, .plans { grid-template-columns:1fr; } nav .links { display:none; } header { padding-top:40px; } }
+:root{--bg:#f7f6f2;--ink:#111317;--soft:#5b616b;--faint:#8b9099;--line:#e3e1da;--card:#fff;--blue:#3d7df2;--blue2:#2f6be0;--tint:#e9f0fe;--green:#1f9d55;--amber:#c27c0e;--dark:#0c0e13;--darkline:#22262f}
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 -apple-system,BlinkMacSystemFont,"SF Pro Text",Inter,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+a{color:inherit;text-decoration:none}
+.serif{font-family:ui-serif,"New York","Iowan Old Style",Georgia,serif;font-weight:500;letter-spacing:-.02em}
+.mono{font-family:ui-monospace,"SF Mono",Menlo,monospace}
+.wrap{max-width:1180px;margin:0 auto;padding:0 28px}
+svg.i{width:18px;height:18px;flex:none;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.pill{white-space:nowrap;background:var(--blue);color:#fff;border-radius:10px;padding:0 .18em .04em;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+.blue{color:var(--blue)}
+.label{font:500 11.5px/1 ui-monospace,"SF Mono",Menlo,monospace;letter-spacing:.14em;text-transform:uppercase;color:var(--faint)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:9px;height:46px;padding:0 20px;border-radius:10px;font-weight:600;font-size:15px;white-space:nowrap;transition:transform .15s,background .15s}
+.btn:hover{transform:translateY(-1px)}
+.btn.dark{background:var(--ink);color:#fff}.btn.dark:hover{background:#000}
+.btn.line{border:1px solid var(--line);background:#fff}
+.btn.blue{background:var(--blue);color:#fff}
+/* nav */
+nav{position:sticky;top:0;z-index:10;background:rgba(247,246,242,.86);backdrop-filter:blur(10px);border-bottom:1px solid transparent}
+nav .wrap{display:flex;align-items:center;gap:28px;height:68px}
+nav .brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:18px;letter-spacing:-.01em}
+nav .links{display:flex;gap:26px;margin-left:auto;font-size:14px;color:var(--soft)}
+nav .links a:hover{color:var(--ink)}
+nav .btn{height:38px;padding:0 15px;font-size:14px;margin-left:auto}
+nav .links+.btn{margin-left:0}
+/* hero */
+.hero{display:grid;grid-template-columns:1fr 1.08fr;gap:56px;align-items:center;padding:64px 0 40px}
+.hero h1{font-size:clamp(40px,5.2vw,68px);line-height:1.12}
+.hero>div{min-width:0}
+.tbl td.b{white-space:nowrap}
+.hero p.lede{margin-top:28px;font-size:19px;color:var(--soft);max-width:500px}
+.ctas{display:flex;gap:12px;margin-top:30px;flex-wrap:wrap}
+.meta{margin-top:16px;font-size:13px;color:var(--faint);display:flex;gap:14px;flex-wrap:wrap}
+.meta span{display:flex;align-items:center;gap:6px}.meta svg.i{width:14px;height:14px;color:var(--green)}
+.frame{position:relative;background:linear-gradient(180deg,#eef0f6,#e7eaf3);border:1px solid #dfe2ec;border-radius:20px;padding:26px}
+.win{background:#fff;border:1px solid #e4e6ec;border-radius:14px;box-shadow:0 24px 60px rgba(22,34,70,.14);overflow:hidden}
+.win .bar{display:flex;align-items:center;gap:7px;padding:12px 14px;border-bottom:1px solid #eef0f4}
+.win .bar i{width:10px;height:10px;border-radius:50%;background:#e2e4ea}
+.win .bar .t{margin:0 auto;font:12px ui-monospace,Menlo,monospace;color:var(--faint);padding-right:40px}
+.tbl{width:100%;border-collapse:collapse;font-size:13.5px}
+.tbl th{font:500 10.5px ui-monospace,Menlo,monospace;letter-spacing:.12em;text-transform:uppercase;color:var(--faint);text-align:left;padding:12px 18px 8px}
+.tbl th:last-child,.tbl td:last-child{text-align:right}
+.tbl td{padding:10px 18px;border-top:1px solid #f0f1f4}
+.tbl td.k{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}
+.tbl .n{color:var(--faint);font-size:12px}
+.tbl .b{font-weight:650}
+.bar2{height:6px;border-radius:3px;background:#edf1fb;overflow:hidden;width:110px;display:inline-block;vertical-align:middle}
+.bar2 i{display:block;height:100%;background:var(--blue)}
+.found{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 18px;border-top:1px solid #eef0f4;background:#fbfbfd}
+.found b{font-size:15px}.found .hl{background:var(--tint);color:var(--blue2);border-radius:6px;padding:2px 7px}
+.found .go{background:var(--blue);color:#fff;border-radius:8px;padding:8px 12px;font-size:13px;font-weight:600}
+.float{position:absolute;right:-14px;bottom:-22px;background:#fff;border:1px solid #e4e6ec;border-radius:12px;box-shadow:0 14px 40px rgba(22,34,70,.14);padding:12px 14px;display:flex;align-items:center;gap:10px;font-size:13px}
+.float svg.i{color:var(--green)}
+/* chips */
+.strip{padding:34px 0 10px;text-align:center}
+.chips{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:14px}
+.chips span{background:#fff;border:1px solid var(--line);border-radius:999px;padding:6px 12px;font-size:13px;color:var(--soft)}
+/* stats */
+section{padding:110px 0 0}
+.head{text-align:center;max-width:920px;margin:0 auto}
+.head h2{font-size:clamp(34px,4.2vw,52px);line-height:1.08}
+.head p{margin-top:14px;color:var(--soft);font-size:17px}
+.rule{display:flex;align-items:center;gap:14px;justify-content:center;margin-bottom:18px}
+.rule:before,.rule:after{content:"";height:1px;width:90px;background:var(--line)}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-top:44px}
+.stat{background:#fff;border:1px solid var(--line);border-radius:14px;padding:22px}
+.stat.on{background:var(--blue);border-color:var(--blue);color:#fff}
+.stat .label{display:block}.stat.on .label{color:rgba(255,255,255,.75)}
+.stat .v{font-size:44px;line-height:1;margin-top:18px}
+.stat p{margin-top:10px;font-size:14px;color:var(--soft)}.stat.on p{color:rgba(255,255,255,.85)}
+.note{margin-top:14px;display:flex;justify-content:space-between;font-size:12.5px;color:var(--faint)}
+/* all/all/none */
+.big{border-top:1px solid var(--line);margin-top:30px}
+.big .row{display:grid;grid-template-columns:260px 1fr 180px;align-items:center;gap:30px;padding:30px 0;border-bottom:1px solid var(--line)}
+.big .w{font-size:92px;line-height:.9;color:var(--blue)}
+.big .w.ink{color:var(--ink)}
+.big .t{font-size:27px;line-height:1.25}
+.big .label{text-align:right}
+/* stacks */
+.stackbox{display:grid;grid-template-columns:.9fr 1.1fr;gap:28px;margin-top:44px;align-items:start}
+.tabs{display:flex;flex-direction:column;gap:10px}
+.tab{display:flex;align-items:center;gap:14px;text-align:left;background:#fff;border:1px solid var(--line);border-radius:12px;padding:15px 16px;cursor:pointer;font:inherit;color:inherit;transition:border-color .15s,box-shadow .15s}
+.tab .num{font:12px ui-monospace,Menlo,monospace;color:var(--faint);width:22px}
+.tab b{display:block;font-size:16px}.tab small{display:block;color:var(--faint);font-size:13px;margin-top:2px}
+.tab svg.i{margin-left:auto;color:var(--faint)}
+.tab.on{border-color:var(--blue);box-shadow:0 0 0 3px var(--tint)}.tab.on svg.i{color:var(--blue)}
+.panel{background:#fff;border:1px solid var(--line);border-radius:16px;overflow:hidden}
+.panel .ph{padding:22px 24px 6px}
+.panel h3{font-size:26px}
+.panel .ph p{color:var(--soft);margin-top:6px;font-size:15px}
+.items{margin-top:10px}
+.item{display:grid;grid-template-columns:1fr auto;gap:4px 16px;padding:13px 24px;border-top:1px solid #f0efe9}
+.item .p{font:13.5px ui-monospace,Menlo,monospace}
+.item .r{grid-column:1/2;font-size:12.5px;color:var(--faint)}
+.item .s{grid-row:1/3;grid-column:2;align-self:center;font-weight:650;font-size:14px}
+/* dark */
+.darkband{background:var(--dark);color:#e8eaed;margin-top:120px;padding:90px 0 100px}
+.darkband .top{display:flex;justify-content:space-between;font:12px ui-monospace,Menlo,monospace;color:#6b7280}
+.darkband h2{font:600 clamp(36px,5vw,64px)/1.02 ui-monospace,"SF Mono",Menlo,monospace;letter-spacing:-.03em;margin-top:30px;text-transform:uppercase}
+.darkband h2 .cur{display:inline-block;width:.55em;height:.85em;background:var(--blue);vertical-align:-.08em;margin-left:.1em;animation:blink 1.1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+.darkband .intro{max-width:560px;color:#9aa3af;margin-top:22px;font-size:16.5px}
+.dgrid{display:grid;grid-template-columns:1fr 1fr;border:1px solid var(--darkline);border-radius:14px;margin-top:44px;overflow:hidden}
+.dgrid>div{padding:26px}
+.dgrid>div+div{border-left:1px solid var(--darkline)}
+.pt{padding:18px 0;border-top:1px solid var(--darkline)}.pt:first-of-type{border-top:0;padding-top:4px}
+.pt b{display:block;font:600 15px ui-monospace,Menlo,monospace}.pt b i{font-style:normal;color:#6b7280;margin-right:10px}
+.pt p{color:#9aa3af;font-size:14.5px;margin-top:6px;padding-left:34px}
+.term{font:13px/1.9 ui-monospace,"SF Mono",Menlo,monospace;color:#c9ced6}
+.term .c{color:#6b7280}.term .g{color:#3fd37a}.term .y{color:#f0b44c}.term .b{color:#7fb0ff}
+/* steps */
+.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:44px}
+.step{background:#fff;border:1px solid var(--line);border-radius:14px;padding:26px}
+.step .label{color:var(--blue)}
+.step h3{font-size:24px;margin-top:14px}
+.step p{color:var(--soft);margin-top:8px;font-size:15px}
+/* final */
+.final{margin:120px auto 0;max-width:980px;background:#fff;border:1px solid var(--line);border-radius:18px;text-align:center;padding:64px 28px}
+.final h2{font-size:clamp(34px,4.4vw,54px);line-height:1.05}
+.final p{color:var(--soft);margin-top:14px}
+.final .ctas{justify-content:center}
+footer{margin-top:90px;border-top:1px solid var(--line);padding:34px 0 50px;font-size:13.5px;color:var(--faint)}
+footer .wrap{display:flex;gap:24px;align-items:center;flex-wrap:wrap}
+footer .brand{display:flex;align-items:center;gap:8px;color:var(--ink);font-weight:650}
+footer .fl{margin-left:auto;display:flex;gap:20px}footer a:hover{color:var(--ink)}
+@media(max-width:920px){.hero,.stackbox,.dgrid{grid-template-columns:1fr}.dgrid>div+div{border-left:0;border-top:1px solid var(--darkline)}.stats,.steps{grid-template-columns:1fr 1fr}.big .row{grid-template-columns:1fr;gap:8px}.big .label{text-align:left}.big .w{font-size:64px}nav .links{display:none}.float{display:none}}
+@media(max-width:560px){.frame{padding:12px}.tbl th:nth-child(2),.tbl td.n{display:none}.found{flex-direction:column;align-items:flex-start}.stats,.steps{grid-template-columns:1fr}.tbl .bar2{display:none}}
 </style>
 </head>
 <body>
@@ -78,104 +157,156 @@
   <symbol id="undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"/></symbol>
   <symbol id="check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
   <symbol id="package" viewBox="0 0 24 24"><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"/><path d="M12 22V12"/><path d="m3.3 7 7.703 4.734a2 2 0 0 0 1.994 0L20.7 7"/></symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></symbol>
+  <symbol id="terminal" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></symbol>
+  <symbol id="drive" viewBox="0 0 24 24"><line x1="22" x2="2" y1="12" y2="12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><line x1="6" x2="6.01" y1="16" y2="16"/><line x1="10" x2="10.01" y1="16" y2="16"/></symbol>
+  <symbol id="search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
 </svg>
 
+<nav><div class="wrap">
+  <a class="brand" href="/"><img src="img/hullspace-small.svg" width="28" height="28" alt="">Hullspace</a>
+  <div class="links"><a href="#stacks">What it finds</a><a href="#agents">For agents</a><a href="#how">How it works</a><a href="https://github.com/gopher-tech/hullspace">GitHub</a></div>
+  <a class="btn dark" href="https://github.com/gopher-tech/hullspace/releases/latest/download/Hullspace_0.1.0_universal.dmg"><svg class="i"><use href="#download"/></svg>Download</a>
+</div></nav>
+
 <div class="wrap">
-  <nav>
-    <a class="brand" href="/"><img src="img/hullspace-small.svg" width="28" height="28" alt="">Hullspace</a>
-    <div class="links">
-      <a href="#safety">Safety</a>
-      <a href="#how">How it works</a>
-      <a href="#pricing">Pricing</a>
-      <a href="https://github.com/gopher-tech/hullspace">GitHub</a>
+<header class="hero">
+  <div>
+    <h1 class="serif">Your agents filled the disk. <span class="pill">Get it back.</span></h1>
+    <p class="lede">Hullspace finds the build output, dependencies, stale worktrees and caches your projects left behind, shows exactly what each one frees, and clears them in one pass.</p>
+    <div class="ctas">
+      <a class="btn dark" href="https://github.com/gopher-tech/hullspace/releases/latest/download/Hullspace_0.1.0_universal.dmg"><svg class="i"><use href="#download"/></svg>Download for macOS</a>
+      <a class="btn line" href="#how">See how it works <svg class="i"><use href="#arrow"/></svg></a>
     </div>
-  </nav>
-
-  <header>
-    <h1>Your agents filled the disk.<br><span>Get it back without losing work.</span></h1>
-    <p class="lede">Hullspace finds the build folders, dependencies, stale worktrees and caches piling up on your Mac, shows you exactly what's safe to clear, and keeps a way back for everything.</p>
-    <div class="cta">
-      <a class="btn primary" href="https://github.com/gopher-tech/hullspace/releases/latest"><svg class="i"><use href="#download"/></svg>Download for macOS</a>
-      <a class="btn ghost" href="https://github.com/gopher-tech/hullspace"><svg class="i"><use href="#github"/></svg>View source</a>
+    <div class="meta"><span><svg class="i"><use href="#check"/></svg>Free and open source</span><span><svg class="i"><use href="#check"/></svg>Apple Silicon and Intel</span><span><svg class="i"><use href="#check"/></svg>Signed and notarized</span></div>
+  </div>
+  <div class="frame">
+    <div class="win">
+      <div class="bar"><i></i><i></i><i></i><span class="t">hullspace scan ~/dev</span></div>
+      <table class="tbl">
+        <tr><th>Found</th><th>Items</th><th></th><th>Frees</th></tr>
+        <tr><td class="k">node_modules</td><td class="n">112</td><td><span class="bar2"><i style="width:100%"></i></span></td><td class="b">18.4 GB</td></tr>
+        <tr><td class="k">Rust target/</td><td class="n">9</td><td><span class="bar2"><i style="width:66%"></i></span></td><td class="b">12.1 GB</td></tr>
+        <tr><td class="k">.next</td><td class="n">31</td><td><span class="bar2"><i style="width:34%"></i></span></td><td class="b">6.2 GB</td></tr>
+        <tr><td class="k">Xcode DerivedData</td><td class="n">1</td><td><span class="bar2"><i style="width:29%"></i></span></td><td class="b">5.4 GB</td></tr>
+        <tr><td class="k">finished worktrees</td><td class="n">41</td><td><span class="bar2"><i style="width:22%"></i></span></td><td class="b">4.0 GB</td></tr>
+        <tr><td class="k">Python venvs</td><td class="n">7</td><td><span class="bar2"><i style="width:11%"></i></span></td><td class="b">2.1 GB</td></tr>
+      </table>
+      <div class="found"><b>Hullspace found <span class="hl">48.2 GB</span> you can free</b><span class="go">Review</span></div>
     </div>
-    <p class="fine">Free and open source (Apache-2.0). Apple Silicon and Intel, macOS 12+. Signed and notarized.</p>
-    <div class="shot"><img src="img/overview.jpg" width="2560" height="1600" alt="Hullspace overview: reclaimable space by project, by kind and by idle time"></div>
-  </header>
+    <div class="float"><svg class="i"><use href="#undo"/></svg>Changed your mind? Restore it from quarantine.</div>
+  </div>
+</header>
 
-  <section>
-    <h2>Where the space goes</h2>
-    <p class="sub">Every worktree an agent spins up gets its own node_modules, Rust target, Unity Library or venv. Multiply by dozens of branches and the disk is gone by Thursday.</p>
-    <div class="grid">
-      <div class="card"><h3><svg class="i"><use href="#package"/></svg>Build output and dependencies</h3><p>node_modules, Rust target, .next, dist, Python venvs, CocoaPods, Gradle, SwiftPM, Unity Library and more.</p></div>
-      <div class="card"><h3><svg class="i"><use href="#branch"/></svg>Stale git worktrees</h3><p>Finds worktrees whose work is merged or pushed and idle, and refuses any with uncommitted or unpushed work.</p></div>
-      <div class="card"><h3><svg class="i"><use href="#archive"/></svg>Global caches</h3><p>npm, pnpm, Yarn, Xcode DerivedData, Gradle, simulators, pip, Docker, each with the tool's own clean command where one exists.</p></div>
-      <div class="card"><h3><svg class="i"><use href="#bot"/></svg>Made for agent workflows</h3><p>Agents scan and report; every change waits for a person to approve it, with a fresh confirmation word for anything permanent. A health check tells agents when not to start a heavy build.</p></div>
-    </div>
-  </section>
-
-  <section id="safety">
-    <h2>Built so you can't lose work</h2>
-    <p class="sub">Cleanup tools usually delete and hope. Hullspace assumes it's wrong until it proves otherwise.</p>
-    <div class="split">
-      <ul class="checks">
-        <li><svg class="i"><use href="#check"/></svg><span><b>Scans are read-only.</b> Nothing changes until you review the list and type a confirmation word.</span></li>
-        <li><svg class="i"><use href="#check"/></svg><span><b>Quarantine, not delete.</b> Cleaned items move aside on the same disk, instantly, and can be restored until you purge them.</span></li>
-        <li><svg class="i"><use href="#check"/></svg><span><b>Backups before purge.</b> Build output can be archived to your NAS or an external drive, checksum-verified, before anything is deleted for good.</span></li>
-        <li><svg class="i"><use href="#check"/></svg><span><b>Refuses the risky ones.</b> Folders tracked in git, hand-edited dependencies, projects with something running, an open Unity editor, unpushed worktrees.</span></li>
-        <li><svg class="i"><use href="#check"/></svg><span><b>Measures what it frees.</b> Clone-aware sizes, so it won't promise space that's shared with a package store, and a log of predicted versus actually freed.</span></li>
-      </ul>
-      <div class="shot"><img src="img/artifacts.jpg" width="2560" height="1600" alt="Hullspace artifact list with rebuild commands, shared space and idle time per folder"></div>
-    </div>
-  </section>
-
-  <section id="how">
-    <h2>How it works</h2>
-    <div class="steps">
-      <div class="step"><div><b>Scan</b><span>Point it at your projects folder. It finds every artifact, worktree and cache, and how long each project has been idle.</span></div></div>
-      <div class="step"><div><b>Review</b><span>Your policy offers what's idle and reproducible. You see the rebuild command, the real space freed and any caution for each item.</span></div></div>
-      <div class="step"><div><b>Quarantine</b><span>Approve, and items move aside. Work normally for a week; restore anything you miss.</span></div></div>
-      <div class="step"><div><b>Purge</b><span>When you're sure, purge. Build output is backed up first if you've set a backup location.</span></div></div>
-    </div>
-    <pre><span class="c"># Prefer the terminal? Same engine, same safety checks.</span>
-hullspace scan ~/dev
-hullspace clean            <span class="c"># dry run: what your policy would free</span>
-hullspace clean --apply    <span class="c"># review, confirm, quarantine</span>
-hullspace restore          <span class="c"># everything you can bring back</span></pre>
-  </section>
-
-  <section id="pricing">
-    <h2>Pricing</h2>
-    <p class="sub">The app and everything that touches your disk is free and open source. You can read exactly what it does.</p>
-    <div class="plans">
-      <div class="plan">
-        <h3>Hullspace</h3>
-        <p class="price">Free, open source</p>
-        <ul class="checks">
-          <li><svg class="i"><use href="#check"/></svg><span>Scan, clean, quarantine and restore</span></li>
-          <li><svg class="i"><use href="#check"/></svg><span>Worktrees, global caches, pnpm migration</span></li>
-          <li><svg class="i"><use href="#check"/></svg><span>Backups to your own NAS or drive</span></li>
-          <li><svg class="i"><use href="#check"/></svg><span>Desktop app and command line</span></li>
-        </ul>
-      </div>
-      <div class="plan soon">
-        <h3>Hullspace Cloud <span class="tag">Coming soon</span></h3>
-        <p class="price">For people without a NAS</p>
-        <ul class="checks">
-          <li><svg class="i"><use href="#cloud"/></svg><span>Hosted backups before purge, encrypted on your Mac</span></li>
-          <li><svg class="i"><use href="#undo"/></svg><span>Restore on any of your Macs</span></li>
-          <li><svg class="i"><use href="#shield"/></svg><span>Low-disk alerts across machines</span></li>
-        </ul>
-      </div>
-    </div>
-  </section>
-
-  <footer>
-    <span>Hullspace by Gopher Tech LLC</span>
-    <a href="https://github.com/gopher-tech/hullspace">GitHub</a>
-    <a href="https://github.com/gopher-tech/hullspace/blob/main/SECURITY.md">Security</a>
-    <a href="https://github.com/gopher-tech/hullspace/blob/main/LICENSE">License</a>
-    <span class="r">Apache-2.0</span>
-  </footer>
+<div class="strip">
+  <span class="label">Finds space in</span>
+  <div class="chips"><span>node_modules</span><span>Rust target</span><span>Next.js</span><span>Xcode DerivedData</span><span>iOS Simulators</span><span>Unity Library</span><span>Python venvs</span><span>Gradle</span><span>CocoaPods</span><span>git worktrees</span><span>npm, pnpm and Yarn caches</span><span>Claude Code and Codex logs</span></div>
 </div>
+
+<section>
+  <div class="rule"><span class="label">Real numbers</span></div>
+  <div class="head">
+    <h2 class="serif">What one <span class="pill">first scan</span> found</h2>
+    <p>Our own ~/dev folder, the day Hullspace first ran on it. Sizes count only space that really comes back, not files shared with other folders.</p>
+  </div>
+  <div class="stats">
+    <div class="stat"><span class="label">Offered to free</span><div class="v serif">66 GB</div><p>idle, rebuildable, not tracked by git</p></div>
+    <div class="stat on"><span class="label">Finished worktrees</span><div class="v serif">129</div><p>merged or pushed, idle, safe to remove</p></div>
+    <div class="stat"><span class="label">One npm cache</span><div class="v serif">14 GB</div><p>cleaned with npm's own command</p></div>
+    <div class="stat"><span class="label">Actually freed</span><div class="v serif">14.0 GB</div><p>predicted 12.8 GB, then checked against the disk's real free space</p></div>
+  </div>
+  <div class="note"><span>Your numbers depend on your projects.</span><span>Scanning is read-only.</span></div>
+
+  <div class="big">
+    <div class="row"><div class="w serif">All</div><div class="t serif">the space your old builds and abandoned worktrees were holding.</div><div class="label">Reclaimed</div></div>
+    <div class="row"><div class="w serif">All</div><div class="t serif">your code, branches, stashes and .env files, exactly where they were.</div><div class="label">Untouched</div></div>
+    <div class="row"><div class="w serif ink">None</div><div class="t serif">of the <span class="mono" style="font-size:.85em">rm -rf</span> roulette.</div><div class="label">Zero guesswork</div></div>
+  </div>
+</section>
+
+<section id="stacks">
+  <div class="rule"><span class="label">What it finds</span></div>
+  <div class="head"><h2 class="serif">Pick your stack. <span class="blue">See what comes back.</span></h2></div>
+  <div class="stackbox">
+    <div class="tabs" role="tablist">
+      <button class="tab on" data-k="web"><span class="num">01</span><span><b>Web and JavaScript</b><small>node_modules, Next.js, build output</small></span><svg class="i"><use href="#arrow"/></svg></button>
+      <button class="tab" data-k="rust"><span class="num">02</span><span><b>Rust</b><small>target folders, registry, toolchains</small></span><svg class="i"><use href="#arrow"/></svg></button>
+      <button class="tab" data-k="apple"><span class="num">03</span><span><b>iOS and macOS</b><small>DerivedData, simulators, Pods</small></span><svg class="i"><use href="#arrow"/></svg></button>
+      <button class="tab" data-k="unity"><span class="num">04</span><span><b>Games and Unity</b><small>Library folders, Gradle</small></span><svg class="i"><use href="#arrow"/></svg></button>
+      <button class="tab" data-k="py"><span class="num">05</span><span><b>Python and ML</b><small>venvs, pip and conda caches, models</small></span><svg class="i"><use href="#arrow"/></svg></button>
+      <button class="tab" data-k="agents"><span class="num">06</span><span><b>Coding agents</b><small>worktrees, session logs</small></span><svg class="i"><use href="#arrow"/></svg></button>
+    </div>
+    <div class="panel" id="panel"></div>
+  </div>
+</section>
+</div>
+
+<div class="darkband" id="agents"><div class="wrap">
+  <div class="top"><span>$ hullspace --for-agents</span><span>claude code / codex / cursor</span></div>
+  <h2>Built for the agent era<span class="cur"></span></h2>
+  <p class="intro">Agents spin up a worktree per task, install everything again, and never clean up. Hullspace keeps up with them.</p>
+  <div class="dgrid">
+    <div>
+      <div class="pt"><b><i>01</i>Worktrees without the weight</b><p>The <span class="mono">wt</span> script in the repo clones node_modules and Unity Library from your main checkout as APFS clones, so a new worktree costs almost nothing.</p></div>
+      <div class="pt"><b><i>02</i>Finished ones, found for you</b><p>Merged or pushed and idle: offered for removal. Anything with uncommitted or unpushed work is left alone.</p></div>
+      <div class="pt"><b><i>03</i>Agents look, you decide</b><p>Agents can scan and report, and check disk health before a heavy build. Freeing space waits for you.</p></div>
+    </div>
+    <div class="term">
+      <div><span class="c">$</span> hullspace health</div>
+      <div>disk&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<span class="y">14.8 GB free</span> &nbsp;<span class="c">low: skip big builds</span></div>
+      <div>memory&nbsp;&nbsp;&nbsp;<span class="g">ok</span></div>
+      <div>reclaim&nbsp;&nbsp;<span class="b">48.2 GB</span> <span class="c">ready to review</span></div>
+      <div style="margin-top:10px"><span class="c">$</span> wt new fix-login</div>
+      <div>created ../app-wt-fix-login</div>
+      <div><span class="g">&#10003;</span> cloned node_modules <span class="c">(0 bytes extra)</span></div>
+      <div><span class="g">&#10003;</span> cloned Library <span class="c">(0 bytes extra)</span></div>
+    </div>
+  </div>
+</div></div>
+
+<div class="wrap">
+<section id="how" style="padding-top:110px">
+  <div class="rule"><span class="label">How it works</span></div>
+  <div class="head"><h2 class="serif">Scan. Review. <span class="pill">Free it.</span></h2></div>
+  <div class="steps">
+    <div class="step"><span class="label">01 / Scan</span><h3 class="serif">See where it went</h3><p>One read-only pass over your projects. Every folder gets a real size, how long it's been idle, and the command that rebuilds it.</p></div>
+    <div class="step"><span class="label">02 / Review</span><h3 class="serif">Pick what goes</h3><p>Sorted by space. Anything git tracks, anything with unsaved work, and anything in use is skipped for you.</p></div>
+    <div class="step"><span class="label">03 / Free</span><h3 class="serif">Get it back</h3><p>Folders move aside instantly and can be restored. Purge when you're sure, with optional backup to a NAS or another disk first.</p></div>
+  </div>
+</section>
+
+<div class="final">
+  <span class="label">Free and open source</span>
+  <h2 class="serif" style="margin-top:16px">Get your disk back. <span class="blue">Or put it all back.</span></h2>
+  <p>Folders go to quarantine first and can be restored until you purge them.</p>
+  <div class="ctas">
+    <a class="btn dark" href="https://github.com/gopher-tech/hullspace/releases/latest/download/Hullspace_0.1.0_universal.dmg"><svg class="i"><use href="#download"/></svg>Download for macOS</a>
+    <a class="btn line" href="https://github.com/gopher-tech/hullspace"><svg class="i"><use href="#github"/></svg>Star on GitHub</a>
+  </div>
+  <p style="font-size:13px;color:var(--faint)">macOS 12 or later &middot; Apple Silicon and Intel &middot; Apache-2.0</p>
+</div>
+</div>
+
+<footer><div class="wrap">
+  <span class="brand"><img src="img/hullspace-small.svg" width="22" height="22" alt="">Hullspace</span>
+  <span>&copy; 2026 Gopher Tech LLC</span>
+  <div class="fl"><a href="https://github.com/gopher-tech/hullspace">GitHub</a><a href="https://github.com/gopher-tech/hullspace/releases">Releases</a><a href="https://github.com/gopher-tech/hullspace/blob/main/SECURITY.md">Security</a><a href="https://gophertech.com">Gopher Tech</a></div>
+</div></footer>
+
+<script>
+const D={
+ web:["Web and JavaScript","Every project you ever ran npm install in, plus build output.",[["app/node_modules","rebuild: npm ci","1.2 GB"],["site/.next","rebuild: next build","640 MB"],["pnpm store","pnpm store prune","3.6 GB"],["~/.npm/_cacache","npm cache clean --force","8.4 GB"]]],
+ rust:["Rust","target/ folders grow with every branch and toolchain.",[["engine/target","rebuild: cargo build","6.8 GB"],["cli/target","rebuild: cargo build","2.3 GB"],["~/.cargo/registry","crate sources, re-downloaded","1.9 GB"],["~/.rustup/toolchains","old toolchains, listed for you","3.1 GB"]]],
+ apple:["iOS and macOS","Xcode keeps everything, forever.",[["Xcode DerivedData","rebuilt on next build","5.4 GB"],["iOS DeviceSupport","re-copied when a device connects","4.6 GB"],["unavailable simulators","xcrun simctl delete unavailable","7.2 GB"],["app/Pods","rebuild: pod install","890 MB"]]],
+ unity:["Games and Unity","Each Unity project carries a Library you can regenerate.",[["game/Library","reimported when you open the project","11.4 GB"],["prototype/Library","reimported when you open the project","3.2 GB"],["android/build","rebuild: gradle build","1.1 GB"],["~/.gradle/caches","re-downloaded","2.9 GB"]]],
+ py:["Python and ML","Virtualenvs, package caches and model downloads add up fast.",[["research/.venv","rebuild: pip install -r requirements.txt","2.1 GB"],["~/anaconda3/pkgs","conda clean --all","4.0 GB"],["~/Library/Caches/pip","re-downloaded","1.3 GB"],["~/.ollama/models","listed; you choose which to remove","19 GB"]]],
+ agents:["Coding agents","One worktree per task, one install per worktree, logs that never stop.",[["app-wt-fix-login","merged, idle 9 days","1.4 GB"],["app-wt-new-onboarding","pushed, idle 3 weeks","1.1 GB"],["~/.claude/projects","session logs: listed, with how to trim them","2.6 GB"],["~/.codex/sessions","session logs: listed, with how to trim them","1.8 GB"]]]
+};
+const panel=document.getElementById('panel');
+function show(k){const [t,s,items]=D[k];panel.innerHTML=`<div class="ph"><span class="label">Example</span><h3 class="serif" style="margin-top:8px">${t}</h3><p>${s}</p></div><div class="items">${items.map(([p,r,z])=>`<div class="item"><span class="p">${p}</span><span class="s">${z}</span><span class="r">${r}</span></div>`).join('')}</div>`;
+ document.querySelectorAll('.tab').forEach(b=>b.classList.toggle('on',b.dataset.k===k));}
+document.querySelectorAll('.tab').forEach(b=>b.addEventListener('click',()=>show(b.dataset.k)));
+show('web');
+</script>
 </body>
 </html>
