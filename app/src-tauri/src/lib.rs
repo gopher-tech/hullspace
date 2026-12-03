@@ -411,7 +411,59 @@ fn show_main(app: &AppHandle) {
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
+/// True when this launch is the one that turned usage stats on, so the window shows the notice once.
+static STATS_NOTICE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[derive(Serialize)]
+struct StatsStatus {
+    enabled: bool,
+    /// Off because of DO_NOT_TRACK / HULLSPACE_NO_TELEMETRY, or a build with nowhere to send: no toggle then.
+    locked: Option<String>,
+    show_notice: bool,
+}
+
+fn stats_status() -> StatsStatus {
+    let st = hullspace_core::analytics::status();
+    let locked = st.blocked_by.clone().or_else(|| (!st.available).then(|| "this build".to_string()));
+    StatsStatus { enabled: st.enabled, locked, show_notice: STATS_NOTICE.load(std::sync::atomic::Ordering::Relaxed) }
+}
+
+#[tauri::command]
+fn telemetry_status() -> StatsStatus {
+    stats_status()
+}
+
+#[tauri::command]
+fn telemetry_set(on: bool) -> CmdResult<StatsStatus> {
+    hullspace_core::analytics::set_enabled(on).map_err(|e| e.to_string())?;
+    STATS_NOTICE.store(false, std::sync::atomic::Ordering::Relaxed);
+    Ok(stats_status())
+}
+
+#[tauri::command]
+fn telemetry_dismiss() {
+    STATS_NOTICE.store(false, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Which screen was opened. Only the fixed tab ids are accepted.
+#[tauri::command]
+fn track_view(view: String) {
+    const VIEWS: [&str; 8] = ["overview", "artifacts", "worktrees", "caches", "migrate", "security", "quarantine", "backups"];
+    if let Some(v) = VIEWS.iter().find(|v| **v == view) {
+        hullspace_core::analytics::track("view", serde_json::json!({ "view": v }));
+    }
+}
+
 pub fn run() {
+    // Test builds (e2e) never record; debug builds have nowhere to send unless HULLSPACE_TELEMETRY_DSN is set.
+    #[cfg(not(feature = "e2e"))]
+    {
+        if hullspace_core::analytics::start("app") {
+            STATS_NOTICE.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        hullspace_core::analytics::track("app_open", serde_json::json!({}));
+        hullspace_core::analytics::spawn_flusher();
+    }
     tauri::Builder::default()
         .manage(Arc::new(ConsentGate::new()))
         .setup(|app| {
@@ -470,6 +522,10 @@ pub fn run() {
             propose,
             execute,
             cancel,
+            telemetry_status,
+            telemetry_set,
+            telemetry_dismiss,
+            track_view,
             #[cfg(feature = "e2e")]
             e2e_exists,
             #[cfg(feature = "e2e")]

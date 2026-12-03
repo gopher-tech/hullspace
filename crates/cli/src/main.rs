@@ -8,7 +8,7 @@ mod security;
 mod util;
 mod worktrees;
 
-use hullspace_core::{policy, scan};
+use hullspace_core::{analytics, policy, scan};
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
@@ -114,10 +114,86 @@ enum Cmd {
         #[arg(long)]
         init: bool,
     },
+    /// Anonymous usage stats: status (default), on, off, or show to print what is waiting to be sent
+    Telemetry {
+        #[arg(value_parser = ["status", "on", "off", "show"], default_value = "status")]
+        action: String,
+    },
+}
+
+impl Cmd {
+    fn name(&self) -> &'static str {
+        match self {
+            Cmd::Scan { .. } => "scan",
+            Cmd::Report { .. } => "report",
+            Cmd::Clean { apply, .. } => if *apply { "clean-apply" } else { "clean" },
+            Cmd::Worktrees { remove, .. } => if *remove { "worktrees-remove" } else { "worktrees" },
+            Cmd::MigrateCheck { .. } => "migrate-check",
+            Cmd::Migrate { .. } => "migrate",
+            Cmd::Security { .. } => "security",
+            Cmd::Caches { apply } => if *apply { "caches-apply" } else { "caches" },
+            Cmd::Restore { .. } => "restore",
+            Cmd::Purge { .. } => "purge",
+            Cmd::Backups { .. } => "backups",
+            Cmd::Saved => "saved",
+            Cmd::Health { .. } => "health",
+            Cmd::Policy { .. } => "policy",
+            Cmd::Telemetry { .. } => "telemetry",
+        }
+    }
 }
 
 fn main() -> Result<()> {
-    match Cli::parse().cmd {
+    let cmd = Cli::parse().cmd;
+    if analytics::start("cli") {
+        eprintln!("{}\n", analytics::NOTICE);
+    }
+    let name = cmd.name();
+    if name != "telemetry" {
+        analytics::track("command", serde_json::json!({ "command": name }));
+    }
+    let result = run(cmd);
+    if result.is_err() {
+        analytics::track("command_failed", serde_json::json!({ "command": name }));
+    }
+    analytics::flush();
+    result
+}
+
+fn cmd_telemetry(action: &str) -> Result<()> {
+    let st = match action {
+        "on" => analytics::set_enabled(true)?,
+        "off" => analytics::set_enabled(false)?,
+        "show" => {
+            let q = analytics::queued();
+            if q.is_empty() {
+                println!("Nothing waiting to be sent.");
+            }
+            for e in q {
+                println!("{e}");
+            }
+            return Ok(());
+        }
+        _ => analytics::status(),
+    };
+    let state = if let Some(var) = &st.blocked_by {
+        format!("off ({var} is set)")
+    } else if !st.available {
+        "off (this build has nowhere to send)".into()
+    } else if st.enabled {
+        "on".into()
+    } else {
+        "off".into()
+    };
+    println!("Anonymous usage stats: {state}.");
+    println!("What is sent: feature and command names, counts and size ranges, app version and OS, and a random install id. Never paths, names, exact sizes or error text.");
+    println!("{}", if st.enabled { "Turn off: `hullspace telemetry off` (or DO_NOT_TRACK=1). See what is queued: `hullspace telemetry show`." } else { "Turn on: `hullspace telemetry on`." });
+    Ok(())
+}
+
+fn run(cmd: Cmd) -> Result<()> {
+    match cmd {
+        Cmd::Telemetry { action } => cmd_telemetry(&action),
         Cmd::Saved => {
             use hullspace_core::util::human;
             let t = hullspace_core::ledger::totals();
@@ -163,6 +239,7 @@ fn main() -> Result<()> {
                     println!("  {:>9}  {:>6}  {cmd}", human(p.footprint), p.pid);
                 }
             }
+            analytics::flush();
             std::process::exit(match h.level { Level::Ok => 0, Level::Warn => 1, Level::Critical => 2 });
         }
         Cmd::Scan { root } => {

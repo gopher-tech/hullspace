@@ -104,6 +104,7 @@ pub fn manifest_activity(project: &Path) -> u64 {
 pub fn run(root: &Path, progress: &(dyn Fn(String) + Sync)) -> Result<Index> {
     let root = root.canonicalize().with_context(|| format!("cannot open {}", root.display()))?;
     progress(format!("Scanning {} (read-only)...", root.display()));
+    let started = std::time::Instant::now();
 
     let mut candidates = Vec::new();
     let mut repo_dirs = Vec::new();
@@ -225,5 +226,23 @@ pub fn run(root: &Path, progress: &(dyn Fn(String) + Sync)) -> Result<Index> {
 
     let idx = Index { root, scanned_at: now(), artifacts, repos };
     idx.save()?;
+    // Which kinds exist and roughly how much they hold: kind names and ranges only, nothing about the projects.
+    let mut kinds = std::collections::BTreeSet::new();
+    for a in &idx.artifacts {
+        if let Ok(serde_json::Value::String(k)) = serde_json::to_value(a.kind) {
+            kinds.insert(k);
+        }
+    }
+    let secs = started.elapsed().as_secs();
+    crate::analytics::track(
+        "scan_done",
+        serde_json::json!({
+            "artifacts": crate::analytics::count(idx.artifacts.len()),
+            "repos": crate::analytics::count(idx.repos.len()),
+            "reclaimable": crate::analytics::size(idx.artifacts.iter().map(|a| a.size.reclaimable).sum()),
+            "kinds": kinds.into_iter().collect::<Vec<_>>(),
+            "duration": match secs { 0..=9 => "<10s", 10..=59 => "<1m", 60..=299 => "1-5m", _ => "5m+" },
+        }),
+    );
     Ok(idx)
 }

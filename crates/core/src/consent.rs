@@ -68,6 +68,22 @@ enum Prepared {
     MigratePnpm(PathBuf),
 }
 
+impl Prepared {
+    /// The kind of action, for usage stats. Never anything about the items themselves.
+    fn kind(&self) -> &'static str {
+        match self {
+            Prepared::Artifacts(..) => "quarantine-artifacts",
+            Prepared::Worktrees(..) => "quarantine-worktrees",
+            Prepared::Caches(..) => "clean-caches",
+            Prepared::Restore(..) => "restore",
+            Prepared::Purge(..) => "purge",
+            Prepared::Prune(..) => "prune-worktree-metadata",
+            Prepared::RestoreBackup(..) => "restore-backup",
+            Prepared::MigratePnpm(..) => "migrate-pnpm",
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct ConsentGate {
     pending: Mutex<HashMap<String, (Proposal, Prepared)>>,
@@ -94,12 +110,18 @@ impl ConsentGate {
             p.confirm_word = format!("{}-{:04}", p.confirm_word, (nanos / 7919) % 10000);
         }
         p.expires_at = now() + TTL_SECS;
+        crate::analytics::track(
+            "action_reviewed",
+            serde_json::json!({ "action": prepared.kind(), "items": crate::analytics::count(p.count), "size": crate::analytics::size(p.bytes), "permanent": p.permanent }),
+        );
         self.pending.lock().unwrap().insert(p.token.clone(), (p.clone(), prepared));
         Ok(p)
     }
 
     pub fn cancel(&self, token: &str) {
-        self.pending.lock().unwrap().remove(token);
+        if let Some((_, prepared)) = self.pending.lock().unwrap().remove(token) {
+            crate::analytics::track("action_cancelled", serde_json::json!({ "action": prepared.kind() }));
+        }
     }
 
     pub fn execute(&self, token: &str, typed_confirmation: &str) -> Result<ActionReport> {
@@ -108,9 +130,23 @@ impl ConsentGate {
             pending.retain(|_, (p, _)| p.expires_at > now());
             pending.remove(token).context("this request expired or was already used; review it again")?
         };
+        let kind = prepared.kind();
         if typed_confirmation.trim() != proposal.confirm_word {
+            crate::analytics::track("action_cancelled", serde_json::json!({ "action": kind, "reason": "confirmation" }));
             bail!("confirmation didn't match '{}'; nothing was changed", proposal.confirm_word);
         }
+        let result = self.run(prepared);
+        crate::analytics::track(
+            "action_done",
+            match &result {
+                Ok(r) => serde_json::json!({ "action": kind, "ok": true, "items": crate::analytics::count(r.done.len()), "skipped": crate::analytics::count(r.skipped.len()), "size": crate::analytics::size(r.bytes()) }),
+                Err(_) => serde_json::json!({ "action": kind, "ok": false }),
+            },
+        );
+        result
+    }
+
+    fn run(&self, prepared: Prepared) -> Result<ActionReport> {
         match prepared {
             Prepared::Artifacts(items, policy) => clean::quarantine_artifacts(&items, &policy),
             Prepared::Worktrees(paths, min_idle) => worktrees::quarantine_worktrees(&paths, min_idle),

@@ -15,6 +15,7 @@
 <link rel="icon" type="image/svg+xml" href="img/hullspace-small.svg">
 <link rel="apple-touch-icon" href="img/hullspace.svg">
 <link rel="preload" as="image" href="img/app/overview.jpg">
+<script src="/tmx2/s.js" defer></script>
 <style>
 :root{--bg:#0b0c0f;--bg2:#101217;--panel:#14161b;--line:#22252d;--line2:#2c303a;--text:#e8eaed;--soft:#a1a7b1;--faint:#6b7280;--blue:#4f8ff7;--blue2:#3b7cf0;--green:#3fd37a;--amber:#f0b44c}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -273,6 +274,17 @@ footer .fl{margin-left:auto;display:flex;gap:20px}footer a:hover{color:var(--tex
 </div></footer>
 
 <script>
+// Analytics: our own first-party intake (/tmx2/ on this domain). Page views are automatic; these add what people do.
+function tr(e,p){try{window.__t&&window.__t.track(e,p||{})}catch(_){}}
+document.addEventListener('click',e=>{const a=e.target.closest('a');if(!a)return;
+  const where=a.closest('nav')?'nav':a.closest('.hero')?'hero':a.closest('.final')?'final':a.closest('footer')?'footer':'other';
+  if(a.href.includes('/releases/latest/download/'))tr('download_click',{where});
+  else if(a.href.includes('github.com'))tr('github_click',{where});
+  else if(a.getAttribute('href')?.startsWith('#'))tr('nav_click',{to:a.getAttribute('href').slice(1)});
+});
+const seen=new Set(),so=new IntersectionObserver(es=>es.forEach(e=>{const id=e.target.dataset.sec;if(e.isIntersecting&&!seen.has(id)){seen.add(id);tr('section_view',{section:id})}}),{rootMargin:'0px 0px -45% 0px'});
+[['tour','#tour'],['numbers','.nums'],['features','#more'],['agents','#agents'],['final','.final']].forEach(([id,sel])=>{const el=document.querySelector(sel);if(el){el.dataset.sec=id;so.observe(el)}});
+let depth=0;addEventListener('scroll',()=>{const d=Math.floor((scrollY+innerHeight)/document.documentElement.scrollHeight*4)*25;if(d>depth){depth=d;tr('scroll_depth',{percent:d})}},{passive:true});
 const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
 const nav=document.getElementById('nav');
 // reveal on scroll
@@ -295,7 +307,7 @@ function frame(){
   if(innerWidth>960){const b=box.getBoundingClientRect(),total=b.height-vh,p=Math.min(1,Math.max(0,-b.top/total));
     const i=Math.min(steps.length-1,Math.floor(p*steps.length*0.999));
     fill.style.height=(p*100)+'%';
-    if(i!==cur){cur=i;steps.forEach((s,k)=>s.classList.toggle('on',k===i));shots.forEach((s,k)=>s.classList.toggle('on',k===i));}}
+    if(i!==cur){cur=i;tr('tour_step',{step:i+1});steps.forEach((s,k)=>s.classList.toggle('on',k===i));shots.forEach((s,k)=>s.classList.toggle('on',k===i));}}
 }
 addEventListener('scroll',()=>requestAnimationFrame(frame),{passive:true});addEventListener('resize',frame);frame();
 // typing terminal

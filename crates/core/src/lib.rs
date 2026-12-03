@@ -3,6 +3,7 @@
 //! Everything that changes the disk is `pub(crate)` and reachable only through
 //! [`consent::ConsentGate`], so every front end gets the same safety rules.
 
+pub mod analytics;
 pub mod backup;
 pub mod caches;
 pub mod clean;
@@ -20,5 +21,6 @@ pub mod repro;
 pub mod scan;
 pub mod security;
 pub mod size;
+pub mod telemetry;
 pub mod util;
 pub mod worktrees;

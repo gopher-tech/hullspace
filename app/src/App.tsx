@@ -1,6 +1,6 @@
 import * as React from "react";
-import { Archive, ArchiveRestore, Boxes, FolderGit2, Gauge, HardDrive, Loader2, Package, RefreshCw, ShieldAlert, Sparkles, Square, TriangleAlert } from "lucide-react";
-import { api, KIND_LABEL, type Disk, type Kind, type JobId, type Overview, type Savings } from "@/lib/api";
+import { Archive, ArchiveRestore, BarChart3, Boxes, FolderGit2, Gauge, HardDrive, Loader2, Package, RefreshCw, ShieldAlert, Sparkles, Square, TriangleAlert } from "lucide-react";
+import { api, KIND_LABEL, type Disk, type StatsStatus, type Kind, type JobId, type Overview, type Savings } from "@/lib/api";
 import { JOB_LABEL, JOB_TAB, JobsProvider, useJobs, useNow, eta, fmtDuration } from "@/lib/jobs";
 import { Bar, JobProgress } from "@/components/JobProgress";
 import { ConsentProvider } from "@/components/Consent";
@@ -42,6 +42,14 @@ function Shell() {
     setTabState(t);
     history.replaceState(null, "", "#" + t);
   };
+  React.useEffect(() => {
+    api.trackView(tab).catch(() => {});
+  }, [tab]);
+  const [stats, setStats] = React.useState<StatsStatus | null>(null);
+  React.useEffect(() => {
+    api.stats().then(setStats).catch(() => {});
+  }, []);
+  const toggleStats = (on: boolean) => api.setStats(on).then(setStats).catch(() => {});
   const [disk, setDisk] = React.useState<DiskReading>({ data: null, at: 0, error: "", reading: false });
   const [overview, setOverview] = React.useState<Overview | null>(null);
   const [savings, setSavings] = React.useState<Savings | null>(null);
@@ -149,6 +157,7 @@ function Shell() {
                 }}
                 onReview={() => setTab("artifacts")}
               />
+              {stats && <StatsToggle stats={stats} onToggle={toggleStats} />}
             </div>
           </aside>
 
@@ -165,6 +174,16 @@ function Shell() {
             </header>
             {jobs.scan.status !== "idle" && jobs.scan.status !== "done" && <JobProgress id="scan" className="mx-5 mt-3" />}
             {error && <div className="selectable border-b bg-destructive/10 px-5 py-2 text-destructive">{error}</div>}
+            {stats?.show_notice && (
+              <div className="flex items-center gap-3 border-b bg-muted/60 px-5 py-2 text-xs text-muted-foreground">
+                <BarChart3 className="size-4 shrink-0" />
+                <span className="flex-1">
+                  Hullspace sends anonymous usage stats (which features are used, counts and size ranges; never paths or names) to help improve it.
+                </span>
+                <Button variant="ghost" size="sm" onClick={() => toggleStats(false)}>Turn off</Button>
+                <Button variant="ghost" size="sm" onClick={() => { setStats({ ...stats, show_notice: false }); api.dismissStatsNotice().catch(() => {}); }}>OK</Button>
+              </div>
+            )}
             <div className="min-h-0 flex-1 overflow-auto">
               {!overview && tab !== "caches" && tab !== "quarantine" && tab !== "security" ? (
                 <EmptyState scanning={scanning} onScan={scan} />
@@ -287,6 +306,24 @@ function since(ms: number) {
   const h = Math.floor(m / 60);
   if (h < 48) return `${h}h ago`;
   return `${Math.floor(h / 24)}d ago`;
+}
+
+function StatsToggle({ stats, onToggle }: { stats: StatsStatus; onToggle: (on: boolean) => void }) {
+  return (
+    <div className="flex items-center gap-2 border-t px-4 py-2.5 text-xs text-muted-foreground">
+      <BarChart3 className="size-3.5" />
+      <span className="flex-1">Anonymous usage stats</span>
+      {stats.locked ? (
+        <Tip content={stats.locked === "this build" ? "This build doesn't send stats" : `Off because ${stats.locked} is set`}>
+          <span>Off</span>
+        </Tip>
+      ) : (
+        <button className="rounded px-1.5 py-0.5 font-medium text-foreground hover:bg-accent" onClick={() => onToggle(!stats.enabled)} aria-label={stats.enabled ? "Turn usage stats off" : "Turn usage stats on"}>
+          {stats.enabled ? "On" : "Off"}
+        </button>
+      )}
+    </div>
+  );
 }
 
 function DiskPanel({

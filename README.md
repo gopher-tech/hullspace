@@ -181,6 +181,19 @@ python3 tests/ui.py /tmp/hullspace-app-e2e readonly   # real data; only reads th
 
 These are heuristics plus known indicators. They don't replace `npm audit` / `pip-audit` / `cargo audit`, which cover vulnerabilities rather than malware.
 
+## Usage stats
+
+Hullspace sends anonymous usage stats so we can see which features are used. It's on by default and says so the
+first time it runs. Turn it off with `hullspace telemetry off`, the switch at the bottom of the app's sidebar,
+`DO_NOT_TRACK=1` or `HULLSPACE_NO_TELEMETRY=1`. Turning it off deletes the install id and anything not yet sent.
+
+- **Sent:** command and screen names, which kinds of build folders a scan found, counts and size ranges (like
+  "1-5GB"), whether an action finished, the app version, OS and CPU type, and a random install id.
+- **Never sent:** paths, file, project, repo or package names, exact sizes, error text, or anything from your files.
+- See exactly what is waiting to be sent: `hullspace telemetry show`. The code is in
+  [`crates/core/src/analytics.rs`](crates/core/src/analytics.rs).
+- Debug builds send nothing. Stats go to our own analytics server.
+
 ## Not built yet (planned)
 
 - Cloud archive before delete: git bundle plus local-only files, encrypted with `age`, uploaded to S3/R2/B2

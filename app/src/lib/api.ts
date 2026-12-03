@@ -183,7 +183,14 @@ export const api = {
   backups: () => invoke<BackupsView>("backups_view"),
   backupCheck: (target: string) => invoke<void>("backup_check", { target }),
   backupSave: (target: string, kinds: string[]) => invoke<void>("backup_save", { target, kinds }),
+  stats: () => invoke<StatsStatus>("telemetry_status"),
+  setStats: (on: boolean) => invoke<StatsStatus>("telemetry_set", { on }),
+  dismissStatsNotice: () => invoke<void>("telemetry_dismiss"),
+  trackView: (view: string) => invoke<void>("track_view", { view }),
 };
+
+/** Anonymous usage stats. `locked` names why there's no toggle (DO_NOT_TRACK, or a build with nowhere to send). */
+export type StatsStatus = { enabled: boolean; locked: string | null; show_notice: boolean };
 
 export const KIND_LABEL: Record<Kind, string> = {
   "node-modules": "node_modules",
