@@ -1,6 +1,6 @@
 cask "hullspace-app" do
-  version "0.1.1"
-  sha256 "9c154180f1b4603ec03ed7ac34d4fdda20ed364cce426a8167039382ab64d834"
+  version "0.1.2"
+  sha256 "2227a71113b388b5ad3d963225d5eb9fb5fe21909f2c6fe09fffd00fd525e49f"
 
   url "https://github.com/gopher-tech/hullspace/releases/download/v#{version}/Hullspace_#{version}_universal.dmg"
   name "Hullspace"

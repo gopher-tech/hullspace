@@ -1,8 +1,8 @@
 class Hullspace < Formula
   desc "Safely reclaim disk space from dev build output, worktrees and caches"
   homepage "https://hullspace.app"
-  url "https://github.com/gopher-tech/hullspace/releases/download/v0.1.1/hullspace-0.1.1-macos-universal.tar.gz"
-  sha256 "296bb5777ae45b16995a4f27e8ae25f38e9c32d56792ac15fa29c27fe9fe9882"
+  url "https://github.com/gopher-tech/hullspace/releases/download/v0.1.2/hullspace-0.1.2-macos-universal.tar.gz"
+  sha256 "03f1612e412359d7e1d84b9dd172e21c8c79fb396ec140916ddf49c38282f0b6"
   license "Apache-2.0"
   depends_on :macos
 
