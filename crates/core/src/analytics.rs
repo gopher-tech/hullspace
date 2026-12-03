@@ -3,6 +3,8 @@
 //! the kind of action, app version, OS and a random install id. Never paths, file, project, repo or package names,
 //! exact sizes or error text. `hullspace telemetry show` prints everything waiting to be sent.
 //!
+//! Events go to our own intake and to Amplitude (see [`send`]).
+//!
 //! The client in `telemetry.rs` is a verbatim copy of gopher-tech/telemetry's clients/rust/telemetry.rs.
 
 use crate::telemetry;
@@ -11,6 +13,36 @@ use std::time::Duration;
 
 /// Connection string for the project's own intake. Safe to publish: it can only add events to this project.
 const DSN: &str = "https://telemetry-intake.sina-c67.workers.dev/a/pk_hullspace_3d7827ca4e21aca0ac17b7ba";
+
+/// The same events also go to the project's Amplitude. This is Amplitude's client ingestion key (the kind every
+/// web page that uses Amplitude publishes), not the secret key: it can only add events.
+const AMPLITUDE_KEY: &str = "736d4b1316fa2a567f3c69ea21e1aa6e";
+const AMPLITUDE_URL: &str = "https://api2.amplitude.com/2/httpapi";
+
+/// Release builds use the built-in key; `HULLSPACE_AMPLITUDE_KEY` overrides it in any build (empty = don't send).
+fn amplitude_key() -> Option<String> {
+    match std::env::var("HULLSPACE_AMPLITUDE_KEY") {
+        Ok(k) => (!k.is_empty()).then_some(k),
+        Err(_) => (!cfg!(debug_assertions)).then(|| AMPLITUDE_KEY.to_string()),
+    }
+}
+
+/// Copy what's queued to Amplitude, then let the intake client send and clear the queue. A batch that reaches
+/// Amplitude but stays queued for the intake is sent again next time; Amplitude drops the repeat by insert_id.
+fn send(timeout: Duration) {
+    if status().enabled {
+        if let Some(key) = amplitude_key() {
+            let events = telemetry::queued();
+            let agent = ureq::AgentBuilder::new().timeout(timeout).build();
+            for chunk in events.chunks(500) {
+                if agent.post(AMPLITUDE_URL).send_json(json!({ "api_key": key, "events": chunk })).is_err() {
+                    break;
+                }
+            }
+        }
+    }
+    telemetry::flush(timeout);
+}
 
 /// The notice shown the first time stats turn on.
 pub const NOTICE: &str = "Hullspace sends anonymous usage stats (which features are used, counts and size ranges; \
@@ -61,12 +93,15 @@ pub fn queued() -> Vec<Value> {
 
 /// Before a CLI exits.
 pub fn flush() {
-    telemetry::flush(Duration::from_secs(2));
+    send(Duration::from_secs(2));
 }
 
 /// For the app: send in the background.
 pub fn spawn_flusher() {
-    telemetry::spawn_flusher(Duration::from_secs(60));
+    std::thread::spawn(|| loop {
+        send(Duration::from_secs(10));
+        std::thread::sleep(Duration::from_secs(60));
+    });
 }
 
 /// Shorthand for a props object.

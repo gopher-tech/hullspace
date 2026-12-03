@@ -16,6 +16,8 @@
 <link rel="apple-touch-icon" href="img/hullspace.svg">
 <link rel="preload" as="image" href="img/app/overview.jpg">
 <script src="/tmx2/s.js" defer></script>
+<script src="https://cdn.amplitude.com/libs/analytics-browser-2.11.1-min.js.gz"></script>
+<script>try{amplitude.init("736d4b1316fa2a567f3c69ea21e1aa6e",{defaultTracking:{pageViews:true,sessions:true,attribution:true,formInteractions:false,fileDownloads:false}})}catch(_){}</script>
 <style>
 :root{--bg:#0b0c0f;--bg2:#101217;--panel:#14161b;--line:#22252d;--line2:#2c303a;--text:#e8eaed;--soft:#a1a7b1;--faint:#6b7280;--blue:#4f8ff7;--blue2:#3b7cf0;--green:#3fd37a;--amber:#f0b44c}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -274,8 +276,9 @@ footer .fl{margin-left:auto;display:flex;gap:20px}footer a:hover{color:var(--tex
 </div></footer>
 
 <script>
-// Analytics: our own first-party intake (/tmx2/ on this domain). Page views are automatic; these add what people do.
-function tr(e,p){try{window.__t&&window.__t.track(e,p||{})}catch(_){}}
+// Analytics: our own first-party intake (/tmx2/ on this domain) and Amplitude. Page views are automatic in both;
+// these add what people do.
+function tr(e,p){try{window.__t&&window.__t.track(e,p||{})}catch(_){}try{window.amplitude&&window.amplitude.track(e,p||{})}catch(_){}}
 document.addEventListener('click',e=>{const a=e.target.closest('a');if(!a)return;
   const where=a.closest('nav')?'nav':a.closest('.hero')?'hero':a.closest('.final')?'final':a.closest('footer')?'footer':'other';
   if(a.href.includes('/releases/latest/download/'))tr('download_click',{where});

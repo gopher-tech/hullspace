@@ -192,7 +192,7 @@ first time it runs. Turn it off with `hullspace telemetry off`, the switch at th
 - **Never sent:** paths, file, project, repo or package names, exact sizes, error text, or anything from your files.
 - See exactly what is waiting to be sent: `hullspace telemetry show`. The code is in
   [`crates/core/src/analytics.rs`](crates/core/src/analytics.rs).
-- Debug builds send nothing. Stats go to our own analytics server.
+- Debug builds send nothing. Stats go to our own analytics server and to Amplitude.
 
 ## Not built yet (planned)
 
