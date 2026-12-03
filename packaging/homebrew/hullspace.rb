@@ -2,10 +2,10 @@
 # Update `version`, `url` and `sha256` from the release's SHA256SUMS after each CLI release.
 class Hullspace < Formula
   desc "Find and safely reclaim disk space from dev artifacts, stale worktrees and caches"
-  homepage "https://github.com/gopher-tech/hullspace"
-  version "0.1.0"
-  url "https://github.com/gopher-tech/hullspace/releases/download/cli-v#{version}/hullspace-#{version}-macos-universal.tar.gz"
-  sha256 "REPLACE_WITH_SHA256"
+  homepage "https://hullspace.app"
+  version "0.1.1"
+  url "https://github.com/gopher-tech/hullspace/releases/download/v#{version}/hullspace-#{version}-macos-universal.tar.gz"
+  sha256 "296bb5777ae45b16995a4f27e8ae25f38e9c32d56792ac15fa29c27fe9fe9882"
   license "Apache-2.0"
   depends_on :macos
 
