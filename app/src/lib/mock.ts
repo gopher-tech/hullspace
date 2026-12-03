@@ -80,11 +80,15 @@ const quarantine: QuarantineView = {
 
 function propose(action: Action): Proposal {
   const permanent = action.type === "purge";
-  const lines = "paths" in action ? action.paths.map((p) => `   2.6 GB  ${p.replace("/Users/me/dev/", "")}  (rebuild: cargo build)`) : ["   6.2 GB  ~/dev/blog/site/.next"];
+  // Same line format as the core's proposal: size, path, how to rebuild it.
+  const picked = "paths" in action ? action.paths.map((p) => plan.find((i) => i.path === p)).filter((i): i is PlanItem => !!i) : [];
+  const fmt = (b: number) => `${(b / GB).toFixed(1)} GB`.padStart(9);
+  const lines = picked.length ? picked.map((i) => `${fmt(i.reclaimable)}  ${i.rel}  (rebuild: ${i.regenerate})`) : ["   6.2 GB  ~/dev/blog/site/.next"];
+  const bytes = picked.length ? picked.reduce((s, i) => s + i.reclaimable, 0) : 6.2 * GB;
   return {
     token: "mock", title: permanent ? `PERMANENTLY delete ${lines.length} quarantined items (6.2 GB)` : `Move ${lines.length} items to quarantine`,
     lines, warnings: action.type === "quarantine-worktrees" ? ["~/dev/webapp-docs has 1 ignored files that exist only on this machine: .env"] : [],
-    count: lines.length, bytes: lines.length * 2.6 * GB, confirm_word: permanent ? "delete-4821" : "yes", permanent, note: permanent ? "This permanently deletes files. It cannot be undone." : "Items are moved to quarantine, not deleted. You can restore them until you purge.", button: permanent ? "Delete permanently" : "Move to quarantine", expires_at: now + 600,
+    count: lines.length, bytes, confirm_word: permanent ? "delete-4821" : "yes", permanent, note: permanent ? "This permanently deletes files. It cannot be undone." : "Items are moved to quarantine, not deleted. You can restore them until you purge.", button: permanent ? "Delete permanently" : "Move to quarantine", expires_at: now + 600,
   };
 }
 

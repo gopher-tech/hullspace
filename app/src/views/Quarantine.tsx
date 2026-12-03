@@ -25,7 +25,7 @@ export function QuarantineView({ version }: { version: number }) {
     <div className="flex h-full flex-col">
       <div className="flex items-center gap-3 border-b px-5 py-2.5">
         <span className="text-muted-foreground">
-          {view.batches.length} batches · {human(view.live_bytes)} held · kept {view.retention_days} days before purge is offered
+          {view.batches.length} {view.batches.length === 1 ? "batch" : "batches"} · {human(view.live_bytes)} held · kept {view.retention_days} days before purge is offered
         </span>
         <Button className="ml-auto" variant="outline" size="sm" disabled={!due.length} onClick={() => consent({ type: "purge", batches: due })}>
           <Trash2 /> Purge {due.length} due…
