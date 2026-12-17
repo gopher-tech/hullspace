@@ -168,7 +168,8 @@ export const api = {
   disk: () => invoke<Disk>("disk"),
   overview: () => invoke<Overview | null>("overview"),
   defaultRoot: () => invoke<string>("default_root"),
-  scan: (root: string) => invoke<Overview>("scan", { root }),
+  /** Scans the whole home folder. */
+  scan: () => invoke<Overview>("scan", { root: null }),
   plan: () => invoke<PlanItem[]>("plan"),
   worktrees: (minIdleDays: number) => invoke<WorktreeRow[]>("worktree_rows", { minIdleDays }),
   caches: () => invoke<Cache[]>("cache_list"),

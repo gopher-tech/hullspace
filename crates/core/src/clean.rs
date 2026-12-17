@@ -17,6 +17,13 @@ pub enum Verdict {
 pub fn evaluate(a: &Artifact, idx: &Index, policy: &Policy) -> Verdict {
     let rule = policy.rule(a.kind);
     let idle = days_since(a.last_activity);
+    if let Some(service) = &a.synced {
+        return Verdict::Skip(format!("inside {service}: removing it would delete it on your other devices too"));
+    }
+    // Home folder and bundle checks; the sync check above used what the scan recorded.
+    if let Some(why) = crate::scope::never_offer(&a.path, &crate::util::home(), a.repo.is_some(), &[]) {
+        return Verdict::Skip(why);
+    }
     if !rule.enabled {
         return Verdict::Skip(format!("{} is disabled in policy", a.kind.slug()));
     }
@@ -90,7 +97,7 @@ pub fn plan(idx: &Index, policy: &Policy) -> Vec<PlanItem> {
             };
             PlanItem {
                 path: a.path.clone(),
-                rel: a.path.strip_prefix(&idx.root).unwrap_or(&a.path).display().to_string(),
+                rel: idx.rel(&a.path),
                 family: idx.family(&a.path),
                 kind: a.kind,
                 allocated: a.size.allocated,
@@ -111,6 +118,11 @@ fn revalidate(path: &Path, policy: &Policy, activity: &mut HashMap<PathBuf, u64>
     let md = std::fs::symlink_metadata(path).map_err(|_| "no longer exists".to_string())?;
     if md.file_type().is_symlink() {
         return Err("is a symlink".into());
+    }
+    let home = crate::util::home().canonicalize().unwrap_or_else(|_| crate::util::home());
+    let in_checkout = path.ancestors().skip(1).any(|a| a.join(".git").exists());
+    if let Some(why) = crate::scope::never_offer(path, &home, in_checkout, &crate::scope::sync_roots(&home)) {
+        return Err(why);
     }
     let Some(detected) = classify(path) else {
         return Err("no longer looks like a build artifact".into());

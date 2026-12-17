@@ -19,6 +19,7 @@ pub mod policy;
 pub mod quarantine;
 pub mod repro;
 pub mod scan;
+pub mod scope;
 pub mod security;
 pub mod size;
 pub mod telemetry;

@@ -14,7 +14,12 @@ pub fn cmd_report(json: bool, top: usize) -> Result<()> {
     }
     let policy = Policy::load(None)?;
 
-    println!("hullspace report for {}  (scanned {}h ago)\n", display_path(&idx.root), now().saturating_sub(idx.scanned_at) / 3600);
+    println!("hullspace report for {}  (scanned {}h ago)", display_path(&idx.root), now().saturating_sub(idx.scanned_at) / 3600);
+    if !idx.extra_roots.is_empty() {
+        let extra: Vec<String> = idx.extra_roots.iter().map(|p| display_path(p)).collect();
+        println!("  plus projects listed by apps: {}", extra.join(", "));
+    }
+    println!();
 
     let mut by_kind: BTreeMap<&str, (usize, u64, u64)> = BTreeMap::new();
     for a in &idx.artifacts {
@@ -57,15 +62,15 @@ pub fn cmd_report(json: bool, top: usize) -> Result<()> {
     }
     let mut fam: Vec<_> = fam.into_iter().collect();
     fam.sort_by(|a, b| b.1.cmp(&a.1));
-    println!("\nTop folders by reclaimable artifacts (grouped by top-level folder):");
+    println!("\nTop projects by reclaimable artifacts (grouped by git checkout or top-level folder):");
     for (f, b) in fam.iter().take(top) {
         println!("  {:>10}  {f}", human(*b));
     }
 
     println!("\nLargest artifacts:");
     for a in idx.artifacts.iter().take(top) {
-        let rel = a.path.strip_prefix(&idx.root).unwrap_or(&a.path);
-        println!("  {:>10}  {:>4}d  {}", human(a.size.reclaimable), days_since(a.last_activity), rel.display());
+        let synced = a.synced.as_deref().map(|s| format!("  [{s}: never offered]")).unwrap_or_default();
+        println!("  {:>10}  {:>4}d  {}{synced}", human(a.size.reclaimable), days_since(a.last_activity), idx.rel(&a.path));
     }
 
     let offered: u64 = idx
@@ -85,7 +90,16 @@ pub fn cmd_report(json: bool, top: usize) -> Result<()> {
         },
     );
 
+    let synced: Vec<_> = idx.artifacts.iter().filter(|a| a.synced.is_some()).collect();
+
     println!("\nSummary");
+    if !synced.is_empty() {
+        println!(
+            "  {} in {} artifacts inside cloud-synced folders: never offered (removing them would delete them on your other devices)",
+            human(synced.iter().map(|a| a.size.reclaimable).sum()),
+            synced.len()
+        );
+    }
     println!("  current policy would offer {} for cleanup        → hullspace clean", human(offered));
     println!("  {} linked worktrees, {removable} safe to remove, {orphaned} orphaned → hullspace worktrees", wts.len());
     println!(

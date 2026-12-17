@@ -9,7 +9,13 @@ Find and safely reclaim disk space across all your projects: build artifacts, st
 - **Scans are read-only.** `scan`, `report`, `clean` (without `--apply`), `worktrees`, `migrate-check`, `security` and `caches` never change anything. Git is run with `GIT_OPTIONAL_LOCKS=0`, so `git status` doesn't touch your index.
 - **Consent from a human, every time.** Anything that changes the disk needs `--apply` / `--remove` and an interactive terminal (it refuses to run when piped). You approve items one by one or per group, then type `yes` at the end. Anything permanent, and pnpm migration, asks for a fresh word each time (like `delete-4821`), so a canned answer can't approve it. These stop accidents and scripts; a program that drives a terminal and reads the prompt could still answer it, so tell your coding agents to scan and report but never apply (see `hullspace health` for a check they can run).
 - **Nothing is deleted directly.** Approved items are *moved* (an instant rename on the same volume) into `~/.hullspace/quarantine`, and `hullspace restore` puts them back. Only `hullspace purge` deletes (and global caches cleaned by their own tool, which say so), and it asks you to type `delete-` plus a fresh number. Moves between volumes are refused rather than done as copy + delete.
+- **Scans your whole home folder by default**, so you never have to pick where your projects live. It skips
+  `~/Library`, the Trash, tool folders like `~/.nvm` or `~/.ollama` (their caches are under `hullspace caches`),
+  app and library bundles (`.app`, `.photoslibrary`...) and other disks mounted inside. Projects Unity Hub lists
+  outside your home folder are scanned too. `hullspace scan <folder>` scans one folder only.
 - **Protected automatically:**
+  - anything inside a cloud-synced folder (Dropbox, iCloud Drive, OneDrive, Google Drive): it's listed, never
+    offered, because moving it out deletes it on your other devices too. Checked again right before moving
   - directories with tracked files, unless every one is committed, unmodified and pushed (those are offered with a caution, and asked about one by one)
   - build folders containing a git repo, which may hold commits that exist nowhere else
   - anything with a running process in the project or worktree, checked again right before moving
@@ -135,7 +141,8 @@ See [RELEASING.md](RELEASING.md) for signing, notarization, Homebrew and release
 ```sh
 cargo build --release -p hullspace   # binary: target/release/hullspace  (or: cargo install --path crates/cli)
 
-hullspace scan ~/dev          # read-only; writes ~/.hullspace/index.json
+hullspace scan                # read-only, whole home folder; writes ~/.hullspace/index.json
+hullspace scan ~/dev          # or only one folder
 hullspace report              # sizes by kind / folder / idle time
 hullspace clean               # dry-run plan under the policy
 hullspace clean --apply       # review + approve → quarantine

@@ -201,13 +201,21 @@ async fn overview() -> CmdResult<Option<Overview>> {
 
 #[tauri::command]
 fn default_root() -> String {
-    Index::load().map(|i| i.root).unwrap_or_else(|_| home().join("dev")).display().to_string()
+    home().display().to_string()
 }
 
+/// Scans the whole home folder unless a folder is given (nobody has to pick one).
 #[tauri::command]
-async fn scan(app: AppHandle, root: String) -> CmdResult<Overview> {
+async fn scan(app: AppHandle, root: Option<String>) -> CmdResult<Overview> {
     let p = progress(&app, Job::Scan);
-    blocking(move || overview_of(&scan::run(&PathBuf::from(root), &p)?)).await
+    blocking(move || {
+        let idx = match root {
+            Some(r) if !r.trim().is_empty() => scan::run(&PathBuf::from(r), &p)?,
+            _ => scan::run_home(&p)?,
+        };
+        overview_of(&idx)
+    })
+    .await
 }
 
 #[tauri::command]

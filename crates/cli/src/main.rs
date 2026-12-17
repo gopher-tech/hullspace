@@ -28,10 +28,11 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Scan a folder (read-only) for artifacts and git checkouts; saves an index
+    /// Scan your home folder (read-only) for artifacts and git checkouts; saves an index
     Scan {
-        #[arg(default_value = ".")]
-        root: PathBuf,
+        /// Only scan this folder. By default the whole home folder is scanned (skipping ~/Library,
+        /// tool folders and app bundles), plus projects Unity Hub knows about elsewhere.
+        root: Option<PathBuf>,
     },
     /// Summarize the last scan
     Report {
@@ -243,7 +244,11 @@ fn run(cmd: Cmd) -> Result<()> {
             std::process::exit(match h.level { Level::Ok => 0, Level::Warn => 1, Level::Critical => 2 });
         }
         Cmd::Scan { root } => {
-            let idx = scan::run(&root, &|m| eprintln!("{m}"))?;
+            let progress = |m: String| eprintln!("{m}");
+            let idx = match &root {
+                Some(r) => scan::run(r, &progress)?,
+                None => scan::run_home(&progress)?,
+            };
             let alloc: u64 = idx.artifacts.iter().map(|a| a.size.allocated).sum();
             let recl: u64 = idx.artifacts.iter().map(|a| a.size.reclaimable).sum();
             println!(
