@@ -1,5 +1,5 @@
 // Sample data for previewing the UI in a plain browser (`pnpm dev`, no Tauri). Never used in the app.
-import type { Action, ActionReport, Cache, Overview, PlanItem, Proposal, QuarantineView, SecurityReport, WorktreeRow } from "./api";
+import type { Action, ActionReport, Cache, Overview, PlanItem, Proposal, QuarantineView, SecurityReport, UpdateStatus, WorktreeRow } from "./api";
 
 const GB = 1e9;
 const now = Math.floor(Date.now() / 1000);
@@ -69,7 +69,13 @@ const security: SecurityReport = {
   findings: [{ severity: "info", path: "/Users/me/dev/acme/editor/.git/hooks", title: "14 git hooks run on git operations", detail: "commit-msg, pre-commit, … — fine if you installed them (husky/lefthook/pre-commit)" }],
 };
 
+const updateStatus: UpdateStatus = {
+  enabled: false, reason: "Sample data · updates off", current: "0.0.0", phase: { phase: "off", reason: "Sample data · updates off" },
+  auto_check: true, auto_locked: null, last_error: null, cli_skew: null,
+};
+
 const quarantine: QuarantineView = {
+  unreadable: 0,
   retention_days: 7,
   live_bytes: 6.2 * GB,
   batches: [{ id: "1793157342", created: now - 2 * 86400, entries: [
@@ -100,6 +106,8 @@ export async function mockInvoke<T>(cmd: string, args?: Record<string, unknown>)
     security_scan: security, quarantine_view: quarantine, cancel: null, stop_job: null,
     backups_view: { target: "nas:/volume1/backups/hullspace", kinds: ["rust-target", "unity-library"], all_kinds: ["node-modules", "rust-target", "unity-library", "worktree"], records: [{ id: "1796240000-ab12cd34", at: 1796240000, original: "/Users/me/dev/game/unity/Library", what: "unity-library", bytes: 11.8 * GB, archive: "nas:/volume1/backups/hullspace/dev/game/unity/Library@1796240000.tar.zst", archive_bytes: 4.1 * GB, sha256: "ab12cd34" }] },
     backup_check: null, backup_save: null,
+    update_status: updateStatus, update_check: updateStatus, update_set_auto: updateStatus, update_restart: null,
+    quit_when_done: null, keep_running: null, busy_status: { label: null, count: 0, updating: false, quit_when_done: false },
     telemetry_status: { enabled: true, locked: null, show_notice: false }, telemetry_set: { enabled: false, locked: null, show_notice: false }, telemetry_dismiss: null, track_view: null,
     savings: { predicted: 7.4e9, measured: 7.1e9, actions: 2, items: 9, since: 1762600000, by_kind: { "rust-target": 5.2e9, "next-build": 1.9e9 }, recent: [] },
     migrate: { projects_scanned: 146, total_bytes: 43.6 * GB, unique_bytes: 19.4 * GB, pnpm_store: "/Users/me/Library/pnpm/store/v3", projects: [{ project: "/Users/me/dev/acme/analytics", rel: "acme/analytics", package_manager: "npm", savings: 2.4 * GB, notes: ["13 deps run install scripts / native builds (@prisma/client, …); pnpm 10+ blocks these until approved via `pnpm approve-builds`"] }] },

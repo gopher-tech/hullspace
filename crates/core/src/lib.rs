@@ -7,6 +7,7 @@ pub mod analytics;
 pub mod backup;
 pub mod caches;
 pub mod clean;
+pub mod compat;
 pub mod consent;
 pub mod detect;
 pub mod git;

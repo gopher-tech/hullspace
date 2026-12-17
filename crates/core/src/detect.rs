@@ -19,6 +19,11 @@ pub enum Kind {
     SwiftBuild,
     DartTool,
     UnityLibrary,
+    /// A kind written by a newer hullspace (for example in index.json). It is never classified, offered or
+    /// acted on: `Index::load` drops these right after reading, so an older copy can still read a newer index.
+    /// Not in [`Kind::ALL`].
+    #[serde(other)]
+    Unknown,
 }
 
 impl Kind {
@@ -51,6 +56,7 @@ impl Kind {
             Kind::SwiftBuild => "swift-build",
             Kind::DartTool => "dart-tool",
             Kind::UnityLibrary => "unity-library",
+            Kind::Unknown => "unknown",
         }
     }
 
@@ -73,6 +79,7 @@ impl Kind {
             Kind::SwiftBuild => "SwiftPM build output; recreated by `swift build`",
             Kind::DartTool => "Dart/Flutter tool cache; recreated by `flutter pub get`",
             Kind::UnityLibrary => "Unity import cache and PackageCache; rebuilt when the project is next opened (a full reimport can take a long time)",
+            Kind::Unknown => "a kind of folder this version of hullspace doesn't know; update hullspace to see it",
         }
     }
 }

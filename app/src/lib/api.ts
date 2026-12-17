@@ -92,7 +92,7 @@ export interface MigrateReport { projects_scanned: number; total_bytes: number; 
 
 export interface Entry { id: number; original: string; stored: string; what: string; bytes: number; reason: string; restored: boolean }
 export interface Batch { id: string; created: number; entries: Entry[] }
-export interface QuarantineView { batches: Batch[]; retention_days: number; live_bytes: number }
+export interface QuarantineView { batches: Batch[]; retention_days: number; live_bytes: number; unreadable: number }
 
 export type Action =
   | { type: "quarantine-artifacts"; paths: string[] }
@@ -188,7 +188,42 @@ export const api = {
   setStats: (on: boolean) => invoke<StatsStatus>("telemetry_set", { on }),
   dismissStatsNotice: () => invoke<void>("telemetry_dismiss"),
   trackView: (view: string) => invoke<void>("track_view", { view }),
+  updateStatus: () => invoke<UpdateStatus>("update_status"),
+  updateCheck: () => invoke<UpdateStatus>("update_check"),
+  updateRestart: () => invoke<void>("update_restart"),
+  updateSetAuto: (on: boolean) => invoke<UpdateStatus>("update_set_auto", { on }),
+  quitWhenDone: () => invoke<void>("quit_when_done"),
+  keepRunning: () => invoke<void>("keep_running"),
+  busyStatus: () => invoke<BusyStatus>("busy_status"),
 };
+
+/** Where an in-app update is at (src-tauri/src/update_rules.rs `Phase`). The update itself never leaves Rust. */
+export type UpdatePhase =
+  | { phase: "off"; reason: string }
+  | { phase: "idle" }
+  | { phase: "checking" }
+  | { phase: "up_to_date" }
+  | { phase: "downloading"; version: string; pct: number | null }
+  | { phase: "vetting"; version: string }
+  | { phase: "ready"; version: string; notes: string | null }
+  | { phase: "blocked"; reason: string }
+  | { phase: "error"; kind: string; msg: string };
+
+export interface UpdateStatus {
+  enabled: boolean;
+  reason: string | null;
+  current: string;
+  phase: UpdatePhase;
+  auto_check: boolean;
+  /** Set when HULLSPACE_NO_UPDATE_CHECK turns background checks off. */
+  auto_locked: string | null;
+  last_error: string | null;
+  /** The Homebrew CLI's version when it is older than this app. */
+  cli_skew: string | null;
+}
+
+/** A consented action in progress (src-tauri/src/busy.rs). */
+export interface BusyStatus { label: string | null; count: number; updating: boolean; quit_when_done: boolean }
 
 /** Anonymous usage stats. `locked` names why there's no toggle (DO_NOT_TRACK, or a build with nowhere to send). */
 export type StatsStatus = { enabled: boolean; locked: string | null; show_notice: boolean };

@@ -8,6 +8,8 @@ license.workspace = true
 [features]
 # Test-only: lets tests/ui.py script the real window. Never enabled in release builds.
 e2e = []
+# Release builds only (scripts/release); never with e2e. Turns on the in-app updater.
+updater = ["dep:tauri-plugin-updater", "dep:flate2", "dep:tar", "dep:plist", "dep:tokio"]
 
 [lib]
 name = "hullspace_app_lib"
@@ -24,4 +26,16 @@ objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSURL", "NSString", "NSError", "NSValue", "NSObject"] }
 serde.workspace = true
 serde_json.workspace = true
+semver = "1"
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
+# Updater (feature "updater"). Pinned: its install layout and signed-version check are what
+# scripts/release and scripts/release-verify are written against. Dependabot ignores it; bump by hand only, after
+# the checklist in RELEASING.md "Dependency pins".
+tauri-plugin-updater = { version = "=2.14.1", optional = true }
+flate2 = { version = "1.1.10", optional = true }
+tar = { version = "0.4.47", optional = true }
+plist = { version = "1.10.3", optional = true }
+tokio = { version = "1", features = ["time"], optional = true }
+
+[dev-dependencies]
+tempfile = "3"

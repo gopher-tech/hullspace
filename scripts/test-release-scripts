@@ -1,0 +1,181 @@
+#!/usr/bin/env bash
+# test-release-scripts — exercise scripts/check-release-config on copies of the repo's config, with throwaway
+# PUBLIC keys only (random bytes in minisign's public-key format; no private key exists for them).
+#
+#   scripts/test-release-scripts
+#
+# Covers the updater-key pin and the documented key rotation (RELEASING.md "Key custody"), the cask's
+# auto_updates rule (FIRST_UPDATER_VERSION), and the capability and workflow checks. Runs in CI.
+set -euo pipefail
+
+REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/hullspace-release-test.XXXXXX")
+trap 'rm -rf "$TMP"' EXIT
+
+pass=0
+failed=0
+ok() { pass=$((pass + 1)); echo "  ok  $*"; }
+bad() { failed=$((failed + 1)); echo "  FAIL $*" >&2; }
+expect_eq() { # what actual expected
+  if [ "$2" = "$3" ]; then ok "$1"; else bad "$1: got '$2', expected '$3'"; fi
+}
+
+# A fresh copy of everything check-release-config reads, in $F.
+fixture() {
+  F=$(mktemp -d "$TMP/f.XXXXXX")
+  mkdir -p "$F/scripts" "$F/app/src-tauri/capabilities" "$F/packaging/homebrew" "$F/.github/workflows"
+  cp "$REPO/scripts/check-release-config" "$F/scripts/"
+  cp "$REPO/Cargo.toml" "$REPO/Cargo.lock" "$F/"
+  cp "$REPO/app/package.json" "$F/app/"
+  cp "$REPO/app/src-tauri/tauri.conf.json" "$F/app/src-tauri/"
+  cp "$REPO"/app/src-tauri/capabilities/*.json "$F/app/src-tauri/capabilities/"
+  cp "$REPO/packaging/homebrew/hullspace-app.rb" "$F/packaging/homebrew/"
+  cp "$REPO"/.github/workflows/*.yml "$F/.github/workflows/"
+}
+
+# A minisign public key (base64 text, as Tauri stores it) for KEYID_HEX, from fixed bytes. Not a real key.
+fake_pubkey() { # seed → "KEYID PUBKEY"
+  /usr/bin/python3 -I - "$1" <<'PY'
+import base64, hashlib, sys
+h = hashlib.sha256(sys.argv[1].encode()).digest() + hashlib.sha256(b"x" + sys.argv[1].encode()).digest()
+keynum, pk = h[:8], h[8:40]
+key_id = keynum[::-1].hex().upper()  # minisign shows the little-endian key number
+text = f"untrusted comment: minisign public key: {key_id}\n" + base64.b64encode(b"Ed" + keynum + pk).decode() + "\n"
+print(key_id, base64.b64encode(text.encode()).decode())
+PY
+}
+
+set_conf_pubkey() { # pubkey
+  /usr/bin/python3 -I - "$F/app/src-tauri/tauri.conf.json" "$1" <<'PY'
+import json, sys
+p, key = sys.argv[1:3]
+c = json.load(open(p))
+c["plugins"]["updater"]["pubkey"] = key
+json.dump(c, open(p, "w"), indent=2)
+PY
+}
+
+set_var() { # NAME VALUE in the copied check-release-config (a line NAME='...')
+  /usr/bin/python3 -I - "$F/scripts/check-release-config" "$1" "$2" <<'PY'
+import re, sys
+p, name, value = sys.argv[1:4]
+s = open(p).read()
+s, n = re.subn(r"^%s='[^']*'$" % re.escape(name), lambda m: f"{name}='{value}'", s, flags=re.M)
+if n != 1:
+    sys.exit(f"{name}= appears {n} times in check-release-config")
+open(p, "w").write(s)
+PY
+}
+
+cask_auto() { # on|off: add or remove the cask's `auto_updates true` line
+  /usr/bin/python3 -I - "$F/packaging/homebrew/hullspace-app.rb" "$1" <<'PY'
+import sys
+p, mode = sys.argv[1:3]
+s = open(p).read().replace("  auto_updates true\n", "")
+if mode == "on":
+    if "  depends_on macos:" not in s:
+        sys.exit("no depends_on line in the cask")
+    s = s.replace("  depends_on macos:", "  auto_updates true\n  depends_on macos:", 1)
+open(p, "w").write(s)
+PY
+}
+
+expect_pass() { # what [args]
+  local what=$1 out
+  shift
+  if out=$("$F/scripts/check-release-config" "$@" 2>"$TMP/err"); then
+    ok "$what"
+    LAST=$out
+  else
+    bad "$what: expected to pass, got: $(cat "$TMP/err")"
+  fi
+}
+
+expect_fail() { # what pattern
+  if "$F/scripts/check-release-config" >/dev/null 2>"$TMP/err"; then
+    bad "$1: expected to fail"
+  elif grep -q -- "$2" "$TMP/err"; then
+    ok "$1"
+  else
+    bad "$1: failed, but not with '$2': $(cat "$TMP/err")"
+  fi
+}
+
+VERSION=$("$REPO/scripts/check-release-config")
+PUBKEY=$("$REPO/scripts/check-release-config" --signing-pubkey)
+read -r K2_ID K2 < <(fake_pubkey next)
+read -r K3_ID K3 < <(fake_pubkey other)
+echo "test-release-scripts: repo at $VERSION"
+
+echo "updater key pin"
+fixture
+expect_pass "the repo as it is"
+expect_eq "prints the version" "$LAST" "$VERSION"
+expect_pass "--signing-pubkey" --signing-pubkey
+expect_eq "--signing-pubkey prints PUBKEY" "$LAST" "$PUBKEY"
+fixture
+set_conf_pubkey "$K3"
+expect_fail "another key in tauri.conf.json" "not Hullspace's pinned key"
+
+echo "key rotation, step 1: embed NEXT, still sign with PUBKEY"
+fixture
+set_var NEXT_PUBKEY "$K2"
+set_var NEXT_KEY_ID "$K2_ID"
+set_conf_pubkey "$K2"
+expect_pass "NEXT_PUBKEY embedded"
+expect_pass "signing key stays PUBKEY" --signing-pubkey
+expect_eq "release-verify checks the .sig against the old key" "$LAST" "$PUBKEY"
+set_conf_pubkey "$PUBKEY"
+expect_fail "NEXT set but tauri.conf.json still has the old key" "must be NEXT_PUBKEY"
+set_conf_pubkey "$K3"
+expect_fail "NEXT set and a third key embedded" "must be NEXT_PUBKEY"
+fixture
+set_var NEXT_PUBKEY "$K2"
+set_var NEXT_KEY_ID "$K3_ID"
+set_conf_pubkey "$K2"
+expect_fail "NEXT_KEY_ID doesn't match NEXT_PUBKEY" "NEXT_PUBKEY does not decode"
+fixture
+set_var NEXT_PUBKEY "$PUBKEY"
+set_var NEXT_KEY_ID "$(sed -nE "s/^KEY_ID='([0-9A-F]+)'$/\1/p" "$F/scripts/check-release-config")"
+set_conf_pubkey "$PUBKEY"
+expect_fail "NEXT the same as PUBKEY" "same key as PUBKEY"
+
+echo "key rotation, step 2: the new key becomes PUBKEY"
+fixture
+set_var PUBKEY "$K2"
+set_var KEY_ID "$K2_ID"
+set_conf_pubkey "$K2"
+expect_pass "new key pinned and embedded" --signing-pubkey
+expect_eq "signing key is the new key" "$LAST" "$K2"
+
+echo "cask auto_updates (FIRST_UPDATER_VERSION)"
+fixture
+cask_auto on
+expect_fail "auto_updates before the first updater release" "isn't newer than the first updater release"
+fixture
+set_var FIRST_UPDATER_VERSION "$VERSION"
+cask_auto off
+expect_pass "the first updater release itself: no auto_updates"
+cask_auto on
+expect_fail "the first updater release with auto_updates" "isn't newer than the first updater release"
+fixture
+set_var FIRST_UPDATER_VERSION 0.0.1
+cask_auto off
+expect_fail "a later release without auto_updates" "lacks 'auto_updates true'"
+cask_auto on
+expect_pass "a later release with auto_updates"
+fixture
+set_var FIRST_UPDATER_VERSION 1.2
+expect_fail "FIRST_UPDATER_VERSION not X.Y.Z" "is not X.Y.Z"
+
+echo "page and workflows"
+fixture
+printf '{"permissions":["updater:default"]}\n' >"$F/app/src-tauri/capabilities/extra.json"
+expect_fail "an updater: permission" "grants updater: permissions"
+fixture
+# shellcheck disable=SC2016 # a literal ${{ }} expression, as a workflow has it
+printf 'env:\n  K: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}\n' >"$F/.github/workflows/x.yml"
+expect_fail "a workflow with signing secrets" "mentions TAURI_SIGNING"
+
+echo "test-release-scripts: $pass passed, $failed failed"
+[ "$failed" -eq 0 ]

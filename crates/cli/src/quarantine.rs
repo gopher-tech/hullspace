@@ -2,12 +2,23 @@ use crate::util::{confirm_and_run, require_tty};
 use anyhow::Result;
 use hullspace_core::consent::{Action, ConsentGate};
 use hullspace_core::policy::Policy;
-use hullspace_core::quarantine::{due_for_purge, load_all, root, Batch};
+use hullspace_core::quarantine::{due_for_purge, load_all, root, unreadable, Batch};
 use hullspace_core::util::{disk_free, display_path, human};
 
 fn list(batches: &[Batch]) {
+    let unreadable = unreadable();
+    if !unreadable.is_empty() {
+        let n = unreadable.len();
+        println!(
+            "{n} {} need a newer hullspace (brew upgrade hullspace); they are left untouched:",
+            if n == 1 { "batch" } else { "batches" }
+        );
+        for d in &unreadable {
+            println!("      {}", display_path(d));
+        }
+    }
     if batches.iter().all(|b| b.live().next().is_none()) {
-        println!("Quarantine is empty.");
+        println!("Quarantine is empty{}.", if unreadable.is_empty() { "" } else { " otherwise" });
         return;
     }
     println!("Quarantine ({}):", display_path(&root().unwrap_or_default()));

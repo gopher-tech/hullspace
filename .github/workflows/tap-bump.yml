@@ -1,0 +1,164 @@
+# Update gopher-tech/homebrew-tap when a release is published: the formula (CLI) and the cask (app) together,
+# in one commit, from the published assets' checksums.
+#
+#   verify: no secrets, read-only token. Downloads the published assets, checks each against SHA256SUMS and
+#           GitHub's own digest, and runs scripts/release-verify on them.
+#   style:  no secrets. Renders the formula and cask and runs brew style on them. brew style may install and run
+#           RuboCop gems, so it gets a job of its own, never near the token.
+#   bump:   the only job with the tap token (environment "tap"). Runs only git, gh and first-party scripts
+#           (render-homebrew is deterministic, so it writes exactly what style checked). The token is never written
+#           to disk: the tap is checked out with persist-credentials: false and only the push step gets the token.
+#           Never moves the tap to an older version.
+#
+# Re-run for a tag by hand: gh workflow run tap-bump.yml --ref vX.Y.Z
+# Set the repository variable TAP_BUMP_MODE=pr to open a pull request on the tap instead of pushing to main.
+name: Tap bump
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: tap-bump
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && (github.event_name == 'workflow_dispatch' || !github.event.release.prerelease)
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.sums.outputs.version }}
+      cli_sha: ${{ steps.sums.outputs.cli_sha }}
+      dmg_sha: ${{ steps.sums.outputs.dmg_sha }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.ref }}
+          persist-credentials: false
+      - name: The release is published and not a prerelease
+        run: |
+          state=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json isDraft,isPrerelease --jq '"\(.isDraft) \(.isPrerelease)"')
+          if [ "$state" != "false false" ]; then
+            echo "::error::$TAG is a draft or a prerelease (isDraft isPrerelease = $state); not bumping the tap"
+            exit 1
+          fi
+      - name: Download the published assets
+        run: gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D rel
+      - name: Every asset matches SHA256SUMS and GitHub's digest
+        run: |
+          digests=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[] | "\(.name) \(.digest)"')
+          (cd rel && shasum -a 256 -c SHA256SUMS)
+          for f in rel/*; do
+            name=$(basename "$f")
+            sum=$(shasum -a 256 <"$f" | cut -d' ' -f1)
+            if ! grep -qx "$name sha256:$sum" <<<"$digests"; then
+              echo "::error::$name does not match GitHub's digest for it"
+              exit 1
+            fi
+          done
+      - name: Install minisign
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        run: brew install minisign
+      - name: Verify the release (signatures, notarization, updater signature, latest.json)
+        run: scripts/release-verify rel "${TAG#v}" --expect-published
+      - name: Checksums for the tap
+        id: sums
+        run: |
+          V=${TAG#v}
+          cli_sha=$(awk -v f="hullspace-$V-macos-universal.tar.gz" '$2 == f {print $1}' rel/SHA256SUMS)
+          dmg_sha=$(awk -v f="Hullspace_${V}_universal.dmg" '$2 == f {print $1}' rel/SHA256SUMS)
+          [[ $V =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $cli_sha =~ ^[0-9a-f]{64}$ && $dmg_sha =~ ^[0-9a-f]{64}$ ]]
+          {
+            echo "version=$V"
+            echo "cli_sha=$cli_sha"
+            echo "dmg_sha=$dmg_sha"
+          } >>"$GITHUB_OUTPUT"
+
+  # brew style can install and run RuboCop gems: its own job, no secrets, and nothing it does reaches bump's inputs.
+  style:
+    needs: verify
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      V: ${{ needs.verify.outputs.version }}
+      CLI_SHA: ${{ needs.verify.outputs.cli_sha }}
+      DMG_SHA: ${{ needs.verify.outputs.dmg_sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.ref }}
+          persist-credentials: false
+      - name: Render the formula and cask and run brew style
+        run: |
+          scripts/render-homebrew "$V" "$CLI_SHA" "$DMG_SHA" "$RUNNER_TEMP/tap"
+          brew style "$RUNNER_TEMP/tap/Formula/hullspace.rb" "$RUNNER_TEMP/tap/Casks/hullspace-app.rb"
+
+  bump:
+    needs: [verify, style]
+    runs-on: macos-latest
+    environment: tap
+    permissions:
+      contents: read
+    env:
+      V: ${{ needs.verify.outputs.version }}
+      CLI_SHA: ${{ needs.verify.outputs.cli_sha }}
+      DMG_SHA: ${{ needs.verify.outputs.dmg_sha }}
+      MODE: ${{ vars.TAP_BUMP_MODE }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.ref }}
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: gopher-tech/homebrew-tap
+          path: tap
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          persist-credentials: false
+      - name: Skip unless newer than the tap
+        id: newer
+        run: |
+          current=$(sed -nE 's/^  version "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' tap/Casks/hullspace-app.rb)
+          newer=$(/usr/bin/python3 -I -c 'import sys; v = lambda s: tuple(int(x) for x in s.split(".")) if s else (0,); print("yes" if v(sys.argv[1]) > v(sys.argv[2]) else "no")' "$V" "$current")
+          echo "tap cask is ${current:-missing}; release is $V; newer: $newer"
+          echo "newer=$newer" >>"$GITHUB_OUTPUT"
+      - name: Render the formula and cask (the style job ran brew style on the same output)
+        if: steps.newer.outputs.newer == 'yes'
+        run: scripts/render-homebrew "$V" "$CLI_SHA" "$DMG_SHA" tap
+      - name: Commit and push (or open a pull request)
+        if: steps.newer.outputs.newer == 'yes'
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        working-directory: tap
+        run: |
+          # No hooks from the checkout run while the token is in this step.
+          g() { git -c core.hooksPath=/dev/null "$@"; }
+          g add Formula/hullspace.rb Casks/hullspace-app.rb
+          if g diff --cached --quiet; then
+            echo "The tap already has hullspace $V"
+            exit 0
+          fi
+          g -c user.name="hullspace release" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "hullspace $V"
+          # The token goes to this one command as an HTTP header; it's never in .git/config.
+          auth=$(printf 'x-access-token:%s' "$TAP_TOKEN" | base64 | tr -d '\n')
+          echo "::add-mask::$auth"
+          to_tap() { g -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" push origin "$1"; }
+          if [ "$MODE" = pr ]; then
+            to_tap "HEAD:refs/heads/hullspace-$V"
+            GH_TOKEN=$TAP_TOKEN gh pr create -R gopher-tech/homebrew-tap --base main --head "hullspace-$V" --title "hullspace $V" \
+              --body "Formula and cask for https://github.com/gopher-tech/hullspace/releases/tag/v$V (checked by tap-bump.yml)."
+          else
+            to_tap HEAD:main
+          fi

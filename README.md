@@ -209,6 +209,26 @@ first time it runs. Turn it off with `hullspace telemetry off`, the switch at th
   [`crates/core/src/analytics.rs`](crates/core/src/analytics.rs).
 - Debug builds send nothing. Stats go to our own analytics server and to Amplitude.
 
+## Updates
+
+Release builds of the app check for a new version 60 seconds after launch and about every 6 hours. Each check is
+one HTTPS GET of `latest.json` from github.com (the latest Hullspace release); nothing else is sent. Turn it off
+with the "Auto-check" switch in the app's sidebar or `HULLSPACE_NO_UPDATE_CHECK=1`; "Check for updates" still
+works when you click it.
+
+- An update downloads in the background and is checked twice before it's offered: against Hullspace's update
+  signing key (the signature also names the version, so an old release can't be passed off as new), and against
+  Hullspace's Apple Developer ID and notarization.
+- It installs only when you click **Restart**, and never while a cleanup, restore, purge or migration is running.
+  Quitting while one runs (or while the update installs) waits for it ("Quit when done"); quit again within 10
+  seconds to stop it anyway.
+- Builds from source (`pnpm tauri dev`, local builds), copies run from the DMG, and copies in a folder you can't
+  write to don't update themselves; the sidebar says why.
+- Installed the app with Homebrew? Version 0.1.x can't update itself: run `brew upgrade` once to get the first
+  version that can. After that the app updates itself and `brew upgrade` leaves it alone; if you're still on 0.1.x
+  by then, use `brew upgrade --cask --greedy hullspace-app`. The CLI is a formula: `brew upgrade hullspace`. The
+  app warns when the CLI is older than it.
+
 ## Not built yet (planned)
 
 - Cloud archive before delete: git bundle plus local-only files, encrypted with `age`, uploaded to S3/R2/B2

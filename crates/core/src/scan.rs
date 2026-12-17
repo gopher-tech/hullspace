@@ -75,6 +75,8 @@ impl Index {
         let p = Index::path()?;
         let data = std::fs::read(&p).with_context(|| "no scan found; run `hullspace scan` first".to_string())?;
         let mut idx: Index = serde_json::from_slice(&data).context("index is corrupt; re-run `hullspace scan`")?;
+        // Kinds a newer hullspace wrote are dropped here, so nothing ever plans or acts on them.
+        idx.artifacts.retain(|a| a.kind != Kind::Unknown);
         // Hide what has been removed since the scan (cleaned, purged, or deleted by hand). Only in memory:
         // an item restored from quarantine shows up again without a rescan.
         idx.artifacts.retain(|a| std::fs::symlink_metadata(&a.path).is_ok());
@@ -363,5 +365,34 @@ mod tests {
         let idx = index(Path::new("/Users/me"), vec![]);
         assert_eq!(idx.rel(Path::new("/Users/me/dev/x/target")), "dev/x/target");
         assert_eq!(idx.rel(Path::new("/Volumes/Work/x/target")), "/Volumes/Work/x/target");
+    }
+
+    /// An index written by a newer hullspace, with a kind this version doesn't know, still loads; the unknown
+    /// artifacts are dropped instead of the whole index being called corrupt.
+    #[test]
+    fn newer_kinds_are_dropped_not_corrupt() {
+        let _env = crate::util::TEST_ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let t = tempfile::tempdir().unwrap();
+        std::env::set_var("HULLSPACE_HOME", t.path().join("hs"));
+        let proj = t.path().join("dev/app");
+        std::fs::create_dir_all(proj.join("node_modules/x")).unwrap();
+        std::fs::write(proj.join("package.json"), "{}").unwrap();
+        std::fs::write(proj.join("node_modules/x/index.js"), "x").unwrap();
+        run(&t.path().join("dev"), &|_| {}).unwrap();
+
+        let path = Index::path().unwrap();
+        let mut raw: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let arts = raw["artifacts"].as_array_mut().unwrap();
+        assert_eq!(arts.len(), 1);
+        let mut newer = arts[0].clone();
+        newer["kind"] = "unity-build".into();
+        newer["field_from_the_future"] = 1.into();
+        arts.push(newer);
+        raw["key_from_the_future"] = serde_json::json!({ "a": 1 });
+        std::fs::write(&path, serde_json::to_vec(&raw).unwrap()).unwrap();
+
+        let idx = Index::load().unwrap();
+        assert_eq!(idx.artifacts.len(), 1);
+        assert_eq!(idx.artifacts[0].kind, Kind::NodeModules);
     }
 }

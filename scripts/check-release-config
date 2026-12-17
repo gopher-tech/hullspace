@@ -1,0 +1,154 @@
+#!/usr/bin/env bash
+# check-release-config — fail unless the repo is in a state a release can be cut from.
+#
+#   scripts/check-release-config                   # prints the release version on success
+#   scripts/check-release-config --signing-pubkey  # same checks; prints the key releases must be signed with
+#
+# Runs in CI on every push and PR, first thing in scripts/release, and in scripts/release-verify. It checks:
+#   - the updater public key built into the app is exactly the pinned one (PUBKEY, or NEXT_PUBKEY during a key
+#     rotation), with the one endpoint and requireSignedVersion; changing the key strands every installed app,
+#     so it is pinned here on purpose
+#   - tauri.conf.json has no "version" (the app takes the Cargo workspace version) and no createUpdaterArtifacts
+#     (updater bundles are made and signed only by scripts/release)
+#   - one version everywhere: Cargo workspace, app/package.json, Cargo.lock
+#   - the page can't reach the updater (no "updater:" permission in capabilities)
+#   - the cask says auto_updates exactly when it should (see FIRST_UPDATER_VERSION)
+#   - no workflow touches signing secrets (signing happens only on the release Mac)
+set -euo pipefail
+
+REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+cd "$REPO"
+
+PRINT=version
+case ${1:-} in
+  "") ;;
+  --signing-pubkey) PRINT=signing-pubkey ;;
+  *) echo "usage: scripts/check-release-config [--signing-pubkey]" >&2; exit 2 ;;
+esac
+
+# The updater key installed apps trust today, and that releases are signed with (minisign key id
+# 435E475957A6A7D7), base64 as Tauri stores it. Never change this except as step 2 of a rotation.
+PUBKEY='dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDQzNUU0NzU5NTdBNkE3RDcKUldUWHA2WlhXVWRlUXdDV0pRdGFlZUZ5MHRxa3ljcEVpZFVLQ3EycU0rdG0xb2tMUzBIVDFkM3QK'
+KEY_ID='435E475957A6A7D7'
+# Key rotation (RELEASING.md "Key custody"). Empty normally. Step 1: set these to the new key and put it in
+# tauri.conf.json; that release is still signed with PUBKEY's key, so installed apps accept it and from then on
+# trust the new key. Step 2, once users have it: move the new key into PUBKEY/KEY_ID, empty these, and sign with
+# the new key.
+NEXT_PUBKEY=''
+NEXT_KEY_ID=''
+# The first published release that has the in-app updater. Empty until it ships; then set it here. Until a
+# release is newer than it, the cask must NOT say `auto_updates true`: Homebrew skips auto_updates casks in
+# `brew upgrade` (without --greedy), and 0.1.x installs can't update themselves, so a plain `brew upgrade`
+# has to be what moves them onto a build with the updater. Releases after it must say auto_updates.
+FIRST_UPDATER_VERSION=''
+ENDPOINT='https://github.com/gopher-tech/hullspace/releases/latest/download/latest.json'
+
+fail=0
+bad() { echo "check-release-config: $*" >&2; fail=1; }
+
+# JSON and the version sources, parsed with the system Python in isolated mode (no site packages, no cwd imports).
+out=$(/usr/bin/python3 -I - "$REPO" "$PUBKEY" "$ENDPOINT" "$KEY_ID" "$NEXT_PUBKEY" "$NEXT_KEY_ID" "$FIRST_UPDATER_VERSION" <<'PY'
+import base64, binascii, json, re, sys
+repo, pubkey, endpoint, key_id, next_pubkey, next_key_id, first_updater = sys.argv[1:8]
+errors = []
+
+def key_ok(name, b64, kid):
+    try:
+        text = base64.b64decode(b64, validate=True).decode()
+    except (binascii.Error, UnicodeDecodeError):
+        errors.append(f"{name} isn't base64 text")
+        return
+    if not re.fullmatch(r"[0-9A-F]{16}", kid) or f"minisign public key: {kid}\n" not in text:
+        errors.append(f"{name} does not decode to minisign key {kid}")
+
+key_ok("PUBKEY", pubkey, key_id)
+if next_pubkey or next_key_id:
+    key_ok("NEXT_PUBKEY", next_pubkey, next_key_id)
+    if next_pubkey == pubkey:
+        errors.append("NEXT_PUBKEY is the same key as PUBKEY")
+embedded_want = next_pubkey or pubkey
+
+conf = json.load(open(f"{repo}/app/src-tauri/tauri.conf.json"))
+upd = conf.get("plugins", {}).get("updater", {})
+if upd.get("pubkey") != embedded_want:
+    if next_pubkey:
+        errors.append("plugins.updater.pubkey must be NEXT_PUBKEY during a key rotation")
+    else:
+        errors.append("plugins.updater.pubkey is not Hullspace's pinned key")
+if upd.get("endpoints") != [endpoint]:
+    errors.append(f"plugins.updater.endpoints must be exactly [{endpoint}]")
+if upd.get("requireSignedVersion") is not True:
+    errors.append("plugins.updater.requireSignedVersion must be true")
+if "version" in conf:
+    errors.append('tauri.conf.json must not set "version" (the app takes the Cargo workspace version)')
+if "createUpdaterArtifacts" in conf.get("bundle", {}):
+    errors.append("bundle.createUpdaterArtifacts must not be set (scripts/release makes and signs the updater bundle)")
+
+cargo = open(f"{repo}/Cargo.toml").read()
+m = re.search(r'^\[workspace\.package\]\s*$(.*?)(?=^\[|\Z)', cargo, re.M | re.S)
+ws = re.search(r'^version\s*=\s*"([^"]+)"', m.group(1), re.M) if m else None
+if not ws:
+    print("FATAL Cargo.toml has no [workspace.package] version")
+    sys.exit(0)
+version = ws.group(1)
+if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+    errors.append(f"workspace version {version} is not X.Y.Z")
+pkg = json.load(open(f"{repo}/app/package.json")).get("version")
+if pkg != version:
+    errors.append(f"app/package.json version {pkg} != Cargo workspace {version}")
+lock = open(f"{repo}/Cargo.lock").read()
+for name in ("hullspace", "hullspace-core", "hullspace-app"):
+    found = re.findall(r'^\[\[package\]\]\nname = "%s"\nversion = "([^"]+)"' % re.escape(name), lock, re.M)
+    if found != [version]:
+        errors.append(f"Cargo.lock {name} version {found} != [{version}] (run cargo check)")
+
+def vt(s):
+    return tuple(int(x) for x in s.split("."))
+
+cask = open(f"{repo}/packaging/homebrew/hullspace-app.rb").read()
+has_auto = re.search(r"^  auto_updates true$", cask, re.M) is not None
+if first_updater and not re.fullmatch(r"\d+\.\d+\.\d+", first_updater):
+    errors.append(f"FIRST_UPDATER_VERSION {first_updater} is not X.Y.Z")
+elif re.fullmatch(r"\d+\.\d+\.\d+", version):
+    want_auto = bool(first_updater) and vt(version) > vt(first_updater)
+    if has_auto and not want_auto:
+        errors.append(
+            "packaging/homebrew/hullspace-app.rb says 'auto_updates true', but this release isn't newer than the "
+            "first updater release (FIRST_UPDATER_VERSION=%s): brew upgrade would skip it and leave 0.1.x installs "
+            "without an updater" % (first_updater or "unset"))
+    if want_auto and not has_auto:
+        errors.append(
+            f"packaging/homebrew/hullspace-app.rb lacks 'auto_updates true' (releases after {first_updater} update themselves)")
+
+for e in errors:
+    print("ERR " + e)
+print("VERSION " + version)
+PY
+)
+while IFS= read -r line; do
+  case $line in
+    "ERR "*) bad "${line#ERR }" ;;
+    "FATAL "*) bad "${line#FATAL }" ;;
+    "VERSION "*) version=${line#VERSION } ;;
+  esac
+done <<<"$out"
+
+for f in app/src-tauri/capabilities/*.json; do
+  if grep -q '"updater:' "$f"; then
+    bad "$f grants updater: permissions; the page must not be able to check, download or install updates"
+  fi
+done
+
+if grep -lE 'TAURI_SIGNING|APPLE_CERTIFICATE' .github/workflows/* >/dev/null 2>&1; then
+  bad "a workflow mentions TAURI_SIGNING or APPLE_CERTIFICATE: $(grep -lE 'TAURI_SIGNING|APPLE_CERTIFICATE' .github/workflows/* | tr '\n' ' ')(signing happens only in scripts/release)"
+fi
+
+if [ "$fail" -ne 0 ] || [ -z "${version:-}" ]; then
+  echo "check-release-config: FAILED" >&2
+  exit 1
+fi
+if [ "$PRINT" = signing-pubkey ]; then
+  echo "$PUBKEY"
+else
+  echo "$version"
+fi

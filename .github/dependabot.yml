@@ -1,6 +1,29 @@
 version: 2
+# Security-relevant pins never ride in a bulk "bump N dependencies" PR (RELEASING.md "Dependency pins"):
+#   tauri-plugin-updater  ignored, bumped by hand only. Pinned =2.14.1: how it installs a bundle and checks the
+#                         signed version is what scripts/release, release-verify and updates.rs are written against
+#   @tauri-apps/*         a group of its own. The CLI builds, Developer ID signs and notarizes the release app
 updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: monthly
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: monthly
+    ignore:
+      - dependency-name: tauri-plugin-updater
+    groups:
+      cargo:
+        patterns: ["*"]
+  - package-ecosystem: npm
+    directory: /app
+    schedule:
+      interval: monthly
+    groups:
+      tauri:
+        patterns: ["@tauri-apps/*"]
+      npm:
+        patterns: ["*"]
+        exclude-patterns: ["@tauri-apps/*"]
