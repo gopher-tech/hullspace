@@ -305,7 +305,9 @@ pub(crate) fn purge(approved: &[(String, Vec<usize>)], backup: Option<&crate::po
                 report.skipped.push((e.original.clone(), "its record points outside quarantine; left alone".into()));
                 continue;
             }
-            if let Some(cfg) = backup.filter(|c| crate::backup::wants(c, &e.what)) {
+            // Offloaded items were archived (and verified) before they were moved here.
+            let archived = e.reason.starts_with(crate::offload::OFFLOADED);
+            if let Some(cfg) = backup.filter(|c| !archived && crate::backup::wants(c, &e.what)) {
                 match crate::backup::archive(&e.stored, &e.original, &e.what, e.bytes, cfg) {
                     Ok(rec) => report.output.push(format!("backed up {} → {} ({})", e.original.display(), rec.archive, rec.id)),
                     Err(err) => {

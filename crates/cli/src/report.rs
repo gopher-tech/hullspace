@@ -106,6 +106,14 @@ pub fn cmd_report(json: bool, top: usize) -> Result<()> {
         "  node_modules by package manager: {}  → hullspace migrate-check",
         pm_counts.iter().map(|(k, v)| format!("{k} {v}")).collect::<Vec<_>>().join(", ")
     );
+    let offload = hullspace_core::offload::plan(&idx, &policy);
+    let (n, b) = offload.iter().filter(|i| i.protected.is_none()).fold((0, 0), |(n, b), i| (n + 1, b + i.bytes));
+    if n > 0 {
+        println!("  {n} dormant projects / large old files ({}) could be archived to your NAS → hullspace offload", human(b));
+    }
+    for s in &idx.stores {
+        println!("  {} in {} ({}): {}", human(s.bytes), s.name, display_path(&s.path), s.hint);
+    }
     println!("  global caches (Docker, Xcode, npm/pnpm/yarn stores)    → hullspace caches");
     println!("  malware indicators in deps & projects                  → hullspace security");
     Ok(())

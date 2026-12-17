@@ -2,6 +2,7 @@ mod backups;
 mod caches;
 mod clean;
 mod migrate;
+mod offload;
 mod quarantine;
 mod report;
 mod security;
@@ -40,6 +41,11 @@ enum Cmd {
         json: bool,
         #[arg(long, default_value_t = 15)]
         top: usize,
+    },
+    /// Dormant projects and large old files to archive to your backup target (dry run); --apply to review each
+    Offload {
+        #[arg(long)]
+        apply: bool,
     },
     /// Show what the policy would clean (dry run); --apply to review and approve
     Clean {
@@ -127,6 +133,7 @@ impl Cmd {
         match self {
             Cmd::Scan { .. } => "scan",
             Cmd::Report { .. } => "report",
+            Cmd::Offload { apply } => if *apply { "offload-apply" } else { "offload" },
             Cmd::Clean { apply, .. } => if *apply { "clean-apply" } else { "clean" },
             Cmd::Worktrees { remove, .. } => if *remove { "worktrees-remove" } else { "worktrees" },
             Cmd::MigrateCheck { .. } => "migrate-check",
@@ -261,6 +268,7 @@ fn run(cmd: Cmd) -> Result<()> {
             Ok(())
         }
         Cmd::Report { json, top } => report::cmd_report(json, top),
+        Cmd::Offload { apply } => offload::cmd_offload(apply),
         Cmd::Clean { apply, policy, kind } => clean::cmd_clean(apply, policy.as_deref(), &kind),
         Cmd::Worktrees { remove, prune_metadata, min_idle_days } => {
             worktrees::cmd_worktrees(remove, prune_metadata, min_idle_days)

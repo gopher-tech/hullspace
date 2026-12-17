@@ -50,6 +50,12 @@ pub struct Index {
     pub scanned_at: u64,
     pub artifacts: Vec<Artifact>,
     pub repos: Vec<RepoInfo>,
+    /// Dormant projects and large old files: not build output, offered only as archives (`offload`).
+    #[serde(default)]
+    pub offload: Vec<crate::offload::OffloadItem>,
+    /// Big tool-owned folders (model stores), listed with how to shrink them.
+    #[serde(default)]
+    pub stores: Vec<crate::offload::ToolStore>,
 }
 
 impl Index {
@@ -153,6 +159,10 @@ fn scan_roots(root: PathBuf, extra_roots: Vec<PathBuf>, progress: &(dyn Fn(Strin
     let started = std::time::Instant::now();
     let home = crate::util::home().canonicalize().unwrap_or_else(|_| crate::util::home());
     let sync_roots = crate::scope::sync_roots(&home);
+    let offload_cfg = crate::policy::Policy::load(None).map(|p| p.offload).unwrap_or_default();
+    let large_bytes = offload_cfg.large_file_mb.saturating_mul(1 << 20);
+    let mut large_files = Vec::new();
+    let mut project_dirs = Vec::new();
 
     let mut candidates = Vec::new();
     let mut repo_dirs = Vec::new();
@@ -165,6 +175,12 @@ fn scan_roots(root: PathBuf, extra_roots: Vec<PathBuf>, progress: &(dyn Fn(Strin
         let mut walker = WalkDir::new(start).follow_links(false).same_file_system(true).into_iter();
         while let Some(entry) = walker.next() {
             let Ok(entry) = entry else { continue };
+            if entry.file_type().is_file() {
+                if entry.metadata().is_ok_and(|m| m.len() >= large_bytes) {
+                    large_files.push(entry.path().to_path_buf());
+                }
+                continue;
+            }
             if !entry.file_type().is_dir() {
                 continue;
             }
@@ -183,6 +199,9 @@ fn scan_roots(root: PathBuf, extra_roots: Vec<PathBuf>, progress: &(dyn Fn(Strin
             }
             if path.join(".git").exists() {
                 repo_dirs.push(path.to_path_buf());
+            }
+            if crate::offload::wants_project_check(entry.depth()) && crate::offload::is_project_dir(path) {
+                project_dirs.push(path.to_path_buf());
             }
             if let Some(det) = classify(path) {
                 candidates.push((path.to_path_buf(), det));
@@ -284,7 +303,13 @@ fn scan_roots(root: PathBuf, extra_roots: Vec<PathBuf>, progress: &(dyn Fn(Strin
     check_stop(Job::Scan)?;
     artifacts.sort_by(|a, b| b.size.reclaimable.cmp(&a.size.reclaimable));
 
-    let idx = Index { root, extra_roots, scanned_at: now(), artifacts, repos };
+    progress("Looking for dormant projects and large old files".into());
+    let roots: Vec<PathBuf> = std::iter::once(root.clone()).chain(extra_roots.iter().cloned()).collect();
+    let offload = crate::offload::collect(&roots, &repos, project_dirs, large_files, &sync_roots, &offload_cfg);
+    check_stop(Job::Scan)?;
+    let stores = if root == home { crate::offload::tool_stores(&home) } else { vec![] };
+
+    let idx = Index { root, extra_roots, scanned_at: now(), artifacts, repos, offload, stores };
     idx.save()?;
     // Which kinds exist and roughly how much they hold: kind names and ranges only, nothing about the projects.
     let mut kinds = std::collections::BTreeSet::new();
@@ -312,7 +337,7 @@ mod tests {
     use super::*;
 
     fn index(root: &Path, repos: Vec<RepoInfo>) -> Index {
-        Index { root: root.to_path_buf(), extra_roots: vec![], scanned_at: 0, artifacts: vec![], repos }
+        Index { root: root.to_path_buf(), extra_roots: vec![], scanned_at: 0, artifacts: vec![], repos, offload: vec![], stores: vec![] }
     }
 
     #[test]

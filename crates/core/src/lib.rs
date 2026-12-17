@@ -14,6 +14,7 @@ pub mod health;
 pub mod ledger;
 pub mod migrate;
 pub mod npm;
+pub mod offload;
 pub mod pnpm_migrate;
 pub mod policy;
 pub mod quarantine;

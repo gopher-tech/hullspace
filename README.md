@@ -13,6 +13,12 @@ Find and safely reclaim disk space across all your projects: build artifacts, st
   `~/Library`, the Trash, tool folders like `~/.nvm` or `~/.ollama` (their caches are under `hullspace caches`),
   app and library bundles (`.app`, `.photoslibrary`...) and other disks mounted inside. Projects Unity Hub lists
   outside your home folder are scanned too. `hullspace scan <folder>` scans one folder only.
+- **Archive what isn't build output.** `hullspace offload` lists projects with no activity for 180 days and
+  files over 500 MB unused for 90 days (both set in the policy's `[offload]`). Approved items are written as one
+  `.tar.zst` each to the `[backup] target` (e.g. your NAS), checked there, and only then moved to quarantine; if
+  the archive fails, the item stays where it is. Without a backup target, nothing is offered. Repos with linked
+  worktrees, cloud-synced folders and tool folders are never offered. Big tool stores (Ollama, LM Studio,
+  Hugging Face) are listed with the tool's own command to shrink them.
 - **Protected automatically:**
   - anything inside a cloud-synced folder (Dropbox, iCloud Drive, OneDrive, Google Drive): it's listed, never
     offered, because moving it out deletes it on your other devices too. Checked again right before moving
@@ -144,6 +150,8 @@ cargo build --release -p hullspace   # binary: target/release/hullspace  (or: ca
 hullspace scan                # read-only, whole home folder; writes ~/.hullspace/index.json
 hullspace scan ~/dev          # or only one folder
 hullspace report              # sizes by kind / folder / idle time
+hullspace offload             # dormant projects + large old files that could live on your NAS (dry run)
+hullspace offload --apply     # review each → archive to [backup] target, verify, then quarantine
 hullspace clean               # dry-run plan under the policy
 hullspace clean --apply       # review + approve → quarantine
 hullspace worktrees           # all worktrees with state; ✓ = safe to remove
@@ -204,7 +212,7 @@ first time it runs. Turn it off with `hullspace telemetry off`, the switch at th
 ## Not built yet (planned)
 
 - Cloud archive before delete: git bundle plus local-only files, encrypted with `age`, uploaded to S3/R2/B2
-- Offload large files to your cloud (models, datasets, videos, old disk images): find large rarely-opened files, upload to your
+- Offload to a cloud bucket too (today `offload` archives to a local folder or ssh host such as a NAS): upload to your
   own S3/R2/B2 bucket (encrypted), verify the upload byte-for-byte, then replace the local file with a small stub that records
   where it went and its checksum. `hullspace fetch <stub>` brings it back. Same consent flow: propose, review, typed confirmation;
   the local copy goes to quarantine first, so a bad upload can still be undone. Candidates: `~/.cache/huggingface`, Ollama and

@@ -164,6 +164,11 @@ pub fn never_offer(path: &Path, home: &Path, in_checkout: bool, sync: &[SyncRoot
     if path.parent() == Some(home) {
         return Some("directly in your home folder, which isn't a project".into());
     }
+    never_offer_item(path, home, in_checkout, sync)
+}
+
+/// The same rules for a whole project or a single file, which may well live directly in home.
+pub fn never_offer_item(path: &Path, home: &Path, in_checkout: bool, sync: &[SyncRoot]) -> Option<String> {
     // Hidden folders in home belong to tools: editor extensions, installed drivers, plugins. Their
     // node_modules can't be rebuilt by you. Git checkouts in them (agent worktrees) are projects.
     if !in_checkout {
