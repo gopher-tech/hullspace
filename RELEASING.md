@@ -42,12 +42,14 @@ brew install --cask gopher-tech/tap/hullspace-app   # desktop app
 
 1. **Developer ID certificate** in the login keychain: `Developer ID Application: Gopher Tech LLC (HLGNVK2AMX)`.
    Check with `security find-identity -v -p codesigning`.
-2. **Notarization: an App Store Connect API key** (Users and Access → Integrations → Team Keys, role *Developer*),
-   in the environment: `APPLE_API_KEY` (key id), `APPLE_API_ISSUER` (issuer id), `APPLE_API_KEY_PATH` (path to the
-   `.p8`, outside the repo, `chmod 600`). An Apple ID with an app-specific password is not supported: notarytool
-   (ours and the one Tauri runs) would get the password as a command-line argument, which any local process can
-   read with `ps` for the minutes notarization takes. `scripts/release` unsets `APPLE_ID`/`APPLE_PASSWORD` for the
-   build so Tauri can't fall back to them.
+2. **Notarization:** a notarytool keychain profile, made once with `xcrun notarytool store-credentials <name>` for
+   an account on team HLGNVK2AMX, then `export APPLE_NOTARY_PROFILE=<name>`. The credentials stay in the keychain:
+   nothing is on a command line or in the environment. Tauri can't use a profile, so it only signs the app and the
+   script notarizes the DMG (which notarizes the app in it) and staples both. Alternatively an App Store Connect API
+   key (Users and Access → Integrations → Team Keys): `APPLE_API_KEY`, `APPLE_API_ISSUER`, `APPLE_API_KEY_PATH`; then
+   Tauri notarizes the app itself. An Apple ID with an app-specific password is not supported: notarytool would get
+   the password as a command-line argument, which any local process can read with `ps`. `scripts/release` unsets
+   `APPLE_ID`/`APPLE_PASSWORD` for the build so Tauri can't fall back to them.
 3. **Tools:** `brew install minisign`, `rustup target add aarch64-apple-darwin x86_64-apple-darwin`, `gh auth login`.
 4. **The updater key**, `~/.tauri/hullspace.key` (minisign key id `435E475957A6A7D7`), and its password. Its public
    key is in `app/src-tauri/tauri.conf.json` and pinned in `scripts/check-release-config`. Make the offline backup
@@ -76,7 +78,7 @@ brew install --cask gopher-tech/tap/hullspace-app   # desktop app
 
    ```sh
    export APPLE_SIGNING_IDENTITY='Developer ID Application: Gopher Tech LLC (HLGNVK2AMX)'
-   export APPLE_API_KEY=… APPLE_API_ISSUER=… APPLE_API_KEY_PATH=~/…/AuthKey_….p8
+   export APPLE_NOTARY_PROFILE=realframe   # or APPLE_API_KEY, APPLE_API_ISSUER, APPLE_API_KEY_PATH
    scripts/release 0.2.1 --notes release-notes/0.2.1.md
    ```
 
@@ -93,8 +95,9 @@ brew install --cask gopher-tech/tap/hullspace-app   # desktop app
      the wrong key stops it here, before the build.
    - **CLI:** builds both architectures, `lipo`, signs with the hardened runtime, notarizes, and packs the binary
      with `LICENSE` (the same layout as v0.1.2).
-   - **App:** `pnpm tauri build --target universal-apple-darwin --features updater`. Tauri signs, notarizes and
-     staples the app and makes the DMG; the script then signs, notarizes and staples the DMG. Neither the updater
+   - **App:** `pnpm tauri build --target universal-apple-darwin --features updater`. Tauri signs the app (and with
+     an API key also notarizes and staples it) and makes the DMG; the script then signs, notarizes and staples the
+     DMG, and staples the app. Neither the updater
      key's password nor any signing variable is in this environment. pnpm install, vite and their plugins do run
      third-party code as you, though, and nothing they can rewrite (`node_modules`, including the tauri CLI) is
      ever used to sign.

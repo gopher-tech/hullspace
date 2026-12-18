@@ -16,8 +16,8 @@
 # on out/); then it pushes the tag, uploads a draft, downloads the draft again and re-checks it, and asks
 # before publishing. Publishing makes it Latest, which installed apps and .github/workflows/tap-bump.yml act on.
 #
-# Needs (see RELEASING.md): the Developer ID identity in the keychain, APPLE_SIGNING_IDENTITY, an App Store
-# Connect API key for notarization, minisign, both Rust darwin targets, ~15 GB free, and the updater key file
+# Needs (see RELEASING.md): the Developer ID identity in the keychain, APPLE_SIGNING_IDENTITY, a notarytool
+# keychain profile (APPLE_NOTARY_PROFILE) or App Store Connect API key for notarization, minisign, both Rust darwin targets, ~15 GB free, and the updater key file
 # (default ~/.tauri/hullspace.key, or HULLSPACE_UPDATER_KEY). The updater signature is made by minisign itself
 # (resolved and hashed in preflight, outside the repo), which asks for the key's password on the terminal: this
 # script, pnpm, vite and the tauri CLI never see it. It's asked twice: once in preflight to check it before the
@@ -168,15 +168,22 @@ cfg_v=$(scripts/check-release-config) || die "scripts/check-release-config faile
 
 security find-identity -v -p codesigning | grep -Fq "\"$IDENTITY\"" || die "'$IDENTITY' isn't in the keychain"
 [ "${APPLE_SIGNING_IDENTITY:-}" = "$IDENTITY" ] || die "set APPLE_SIGNING_IDENTITY='$IDENTITY'"
-# Notarization uses an App Store Connect API key only. With an Apple ID, notarytool (ours and Tauri's) takes the
+# Notarization: a notarytool keychain profile (APPLE_NOTARY_PROFILE, made once with `xcrun notarytool
+# store-credentials`), or an App Store Connect API key. Never an Apple ID: notarytool (ours and Tauri's) takes the
 # app-specific password as a command-line argument, where any process can read it while it waits.
-if [ -n "${APPLE_API_KEY:-}" ] && [ -n "${APPLE_API_ISSUER:-}" ] && [ -n "${APPLE_API_KEY_PATH:-}" ]; then
+TAURI_NOTARIZES=0
+if [ -n "${APPLE_NOTARY_PROFILE:-}" ]; then
+  xcrun notarytool history --keychain-profile "$APPLE_NOTARY_PROFILE" >/dev/null 2>&1 \
+    || die "notarytool keychain profile '$APPLE_NOTARY_PROFILE' doesn't work (xcrun notarytool store-credentials)"
+  NOTARY=(--keychain-profile "$APPLE_NOTARY_PROFILE")
+elif [ -n "${APPLE_API_KEY:-}" ] && [ -n "${APPLE_API_ISSUER:-}" ] && [ -n "${APPLE_API_KEY_PATH:-}" ]; then
   APPLE_API_KEY_PATH=$(abs "$APPLE_API_KEY_PATH")
   export APPLE_API_KEY_PATH
   [ -f "$APPLE_API_KEY_PATH" ] || die "APPLE_API_KEY_PATH $APPLE_API_KEY_PATH doesn't exist"
   NOTARY=(--key "$APPLE_API_KEY_PATH" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER")
+  TAURI_NOTARIZES=1
 else
-  die "notarization needs an App Store Connect API key: set APPLE_API_KEY, APPLE_API_ISSUER and APPLE_API_KEY_PATH (see RELEASING.md). An Apple ID and app-specific password aren't supported: they'd be passed on the command line"
+  die "notarization needs APPLE_NOTARY_PROFILE (a notarytool keychain profile) or an App Store Connect API key (APPLE_API_KEY, APPLE_API_ISSUER, APPLE_API_KEY_PATH); see RELEASING.md. An Apple ID and app-specific password aren't supported: they'd be passed on the command line"
 fi
 
 installed=$(rustup target list --installed)
@@ -254,18 +261,28 @@ COPYFILE_DISABLE=1 /usr/bin/tar --no-mac-metadata -czf "$OUT/$CLI_TGZ" -C "$WORK
 
 # --- app -------------------------------------------------------------------------------------------------
 # No updater key or password in this environment: pnpm, vite and the build scripts never see either. No Apple ID
-# either, so Tauri notarizes with the API key.
+# either: Tauri notarizes with the API key, or (keychain profile) only signs.
 step "App: build, sign, notarize (Tauri), then the DMG"
 rm -rf "$BUNDLE"
 env -u TAURI_SIGNING_PRIVATE_KEY -u TAURI_SIGNING_PRIVATE_KEY_PASSWORD -u APPLE_ID -u APPLE_PASSWORD \
   pnpm -C app install --frozen-lockfile
-env -u TAURI_SIGNING_PRIVATE_KEY -u TAURI_SIGNING_PRIVATE_KEY_PASSWORD -u APPLE_ID -u APPLE_PASSWORD \
-  pnpm -C app tauri build --target universal-apple-darwin --features updater
+if [ "$TAURI_NOTARIZES" = 1 ]; then
+  env -u TAURI_SIGNING_PRIVATE_KEY -u TAURI_SIGNING_PRIVATE_KEY_PASSWORD -u APPLE_ID -u APPLE_PASSWORD \
+    pnpm -C app tauri build --target universal-apple-darwin --features updater
+else
+  # Keychain profile: Tauri can't use one, so it only signs; the DMG notarization below covers the app inside it.
+  env -u TAURI_SIGNING_PRIVATE_KEY -u TAURI_SIGNING_PRIVATE_KEY_PASSWORD -u APPLE_ID -u APPLE_PASSWORD \
+    -u APPLE_API_KEY -u APPLE_API_ISSUER -u APPLE_API_KEY_PATH \
+    pnpm -C app tauri build --target universal-apple-darwin --features updater
+fi
 [ -d "$BUNDLE/macos/Hullspace.app" ] || die "the build didn't produce $BUNDLE/macos/Hullspace.app"
 [ -f "$BUNDLE/dmg/$DMG" ] || die "the build didn't produce $BUNDLE/dmg/$DMG"
 codesign --force --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$BUNDLE/dmg/$DMG"
 notarize "$BUNDLE/dmg/$DMG" DMG
 xcrun stapler staple "$BUNDLE/dmg/$DMG"
+# Notarizing the DMG also notarized the app in it (same code signature), so the built app can take its own
+# ticket: the updater bundle is made from it and must be stapled.
+xcrun stapler staple "$BUNDLE/macos/Hullspace.app"
 cp "$BUNDLE/dmg/$DMG" "$OUT/$DMG"
 cp "$OUT/$DMG" "$OUT/Hullspace.dmg"
 
