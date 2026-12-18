@@ -315,6 +315,7 @@ pub fn find(id: &str) -> Result<Record> {
 /// Unpack a backup to its original location. Refuses if anything is already there. The stream is
 /// checksummed on the way in, and a mismatch removes what was unpacked.
 pub(crate) fn restore(id: &str) -> Result<crate::quarantine::ActionReport> {
+    crate::compat::guard_mutation()?;
     restore_record(&find(id)?)
 }
 

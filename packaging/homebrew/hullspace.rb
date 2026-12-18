@@ -1,3 +1,6 @@
+# Kept in gopher-tech/hullspace (packaging/homebrew) and rendered into gopher-tech/homebrew-tap by
+# .github/workflows/tap-bump.yml on each published release (scripts/render-homebrew sets url and sha256).
+# The tap holds the released values; the copy in the hullspace repo may lag.
 class Hullspace < Formula
   desc "Safely reclaim disk space from dev build output, worktrees and caches"
   homepage "https://hullspace.app"

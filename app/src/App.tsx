@@ -1,11 +1,12 @@
 import * as React from "react";
-import { Archive, ArchiveRestore, BarChart3, Boxes, FolderGit2, Gauge, HardDrive, Loader2, Package, RefreshCw, ShieldAlert, Sparkles, Square, TriangleAlert } from "lucide-react";
-import { api, KIND_LABEL, type Disk, type StatsStatus, type Kind, type JobId, type Overview, type Savings } from "@/lib/api";
+import { Archive, ArchiveRestore, BarChart3, Boxes, Download, FolderGit2, Gauge, HardDrive, Loader2, Package, RefreshCw, RotateCw, ShieldAlert, Sparkles, Square, TriangleAlert } from "lucide-react";
+import { api, listen, KIND_LABEL, type BusyStatus, type Disk, type StatsStatus, type Kind, type JobId, type Overview, type Savings } from "@/lib/api";
 import { JOB_LABEL, JOB_TAB, JobsProvider, useJobs, useNow, eta, fmtDuration } from "@/lib/jobs";
 import { Bar, JobProgress } from "@/components/JobProgress";
 import { ConsentProvider } from "@/components/Consent";
 import { Button, Tip, TooltipProvider } from "@/components/ui";
 import { cn, human } from "@/lib/utils";
+import { useUpdates } from "@/lib/updates";
 import { OverviewView } from "@/views/Overview";
 import { ArtifactsView } from "@/views/Artifacts";
 import { WorktreesView } from "@/views/Worktrees";
@@ -58,6 +59,19 @@ function Shell() {
   // Bumped after any consented change so every view refetches.
   const [version, setVersion] = React.useState(0);
   const scanning = jobs.scan.status === "running";
+  const updates = useUpdates();
+  // A quit (menu, tray, window close) held because an action is running: what it is, until it ends.
+  const [quitBlocked, setQuitBlocked] = React.useState<string | null>(null);
+  React.useEffect(() => {
+    const un = listen<{ label: string }>("quit-blocked", ({ payload }) => setQuitBlocked(payload.label));
+    return () => {
+      un.then((f) => f());
+    };
+  }, []);
+  React.useEffect(() => {
+    // An update install has no label but still holds the quit: keep the banner until it's done.
+    if (updates.busy && !updates.busy.label && !updates.busy.updating) setQuitBlocked(null);
+  }, [updates.busy]);
 
   // Every reading is timestamped; a failed one keeps the last good numbers but says so.
   const refreshDisk = React.useCallback(async () => {
@@ -143,6 +157,7 @@ function Shell() {
               ))}
             </nav>
             <div className="mt-auto">
+              <UpdateRow u={updates} />
               <RunningJobs onOpen={(t) => setTab(t as Tab)} />
               <SavedPanel savings={savings} />
               <DiskPanel
@@ -175,6 +190,17 @@ function Shell() {
             </header>
             {jobs.scan.status !== "idle" && jobs.scan.status !== "done" && <JobProgress id="scan" className="mx-5 mt-3" />}
             {error && <div className="selectable border-b bg-destructive/10 px-5 py-2 text-destructive">{error}</div>}
+            {quitBlocked && (
+              <QuitBlockedBanner
+                label={quitBlocked}
+                quitWhenDone={!!updates.busy?.quit_when_done}
+                onQuitWhenDone={() => api.quitWhenDone().catch(() => {})}
+                onKeepRunning={() => {
+                  setQuitBlocked(null);
+                  api.keepRunning().catch(() => {});
+                }}
+              />
+            )}
             {stats?.show_notice && (
               <div className="flex items-center gap-3 border-b bg-muted/60 px-5 py-2 text-xs text-muted-foreground">
                 <BarChart3 className="size-4 shrink-0" />
@@ -253,6 +279,105 @@ function RunningJobs({ onOpen }: { onOpen: (tab: string) => void }) {
       })}
     </div>
   );
+}
+
+/** A quit arrived while an action runs; the action keeps going. */
+function QuitBlockedBanner({ label, quitWhenDone, onQuitWhenDone, onKeepRunning }: { label: string; quitWhenDone: boolean; onQuitWhenDone: () => void; onKeepRunning: () => void }) {
+  return (
+    <div className="flex items-center gap-3 border-b bg-warning/10 px-5 py-2 text-xs">
+      <Loader2 className="size-4 shrink-0 animate-spin text-warning" />
+      <div className="flex-1">
+        <div className="font-medium">{quitWhenDone ? `Hullspace will quit when ${label} finishes.` : `Hullspace is finishing ${label}.`}</div>
+        <div className="text-muted-foreground">Quit again to stop it now; the current batch may be left partial.</div>
+      </div>
+      {!quitWhenDone && <Button variant="outline" size="sm" onClick={onQuitWhenDone}>Quit when done</Button>}
+      <Button variant="ghost" size="sm" onClick={onKeepRunning}>Keep running</Button>
+    </div>
+  );
+}
+
+/** App updates: what's happening, or a quiet "check" link. Restart is the only thing that installs. */
+function UpdateRow({ u }: { u: ReturnType<typeof useUpdates> }) {
+  const { jobs } = useJobs();
+  const s = u.status;
+  if (!s) return null;
+  const p = s.phase;
+  const runningJob = (Object.keys(jobs) as JobId[]).find((id) => jobs[id].status === "running");
+  const blocker = blockerLabel(u.busy, runningJob);
+  const skew = s.cli_skew && (
+    <p className="mt-1 text-[11px] text-warning">The hullspace CLI is {s.cli_skew}; run brew upgrade hullspace</p>
+  );
+  let body: React.ReactNode;
+  if (p.phase === "ready") {
+    body = (
+      <>
+        <div className="flex items-center gap-2 text-xs">
+          <Download className="size-3.5 shrink-0 text-primary" />
+          <span className="flex-1 font-medium">Hullspace {p.version} is ready</span>
+          <Tip content={blocker ? `Restart after ${blocker} finishes` : "Install the update and relaunch"}>
+            {/* span: a disabled button gets no hover, so the tooltip hangs on the wrapper */}
+            <span>
+              <Button size="sm" className="h-6 px-2 text-xs" disabled={!!blocker || !!u.busy?.updating} onClick={u.restart}>
+                <RotateCw className="size-3" /> Restart
+              </Button>
+            </span>
+          </Tip>
+        </div>
+        {u.restartError && <p className="selectable mt-1 text-[11px] text-destructive">{u.restartError}</p>}
+      </>
+    );
+  } else if (p.phase === "downloading" || p.phase === "vetting") {
+    body = (
+      <div className="flex items-center gap-2 text-xs text-muted-foreground">
+        <Loader2 className="size-3.5 shrink-0 animate-spin" />
+        <span className="flex-1">
+          {p.phase === "downloading" ? `Downloading Hullspace ${p.version}` : `Checking Hullspace ${p.version}`}
+        </span>
+        {p.phase === "downloading" && p.pct != null && <span className="tabular-nums">{p.pct}%</span>}
+      </div>
+    );
+  } else if (p.phase === "blocked" || p.phase === "off") {
+    body = <p className="text-[11px] text-muted-foreground">{p.reason}</p>;
+  } else {
+    body = (
+      <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+        <span className="flex-1 truncate">
+          v{s.current} ·{" "}
+          {u.note ? (
+            <span className={u.note === "Up to date" ? "" : "text-warning"}>{u.note}</span>
+          ) : (
+            <button className="hover:text-foreground hover:underline disabled:opacity-60" disabled={u.checking || p.phase === "checking"} onClick={u.check}>
+              {u.checking || p.phase === "checking" ? "Checking…" : "Check for updates"}
+            </button>
+          )}
+        </span>
+        {s.auto_locked ? (
+          <Tip content={`Off because ${s.auto_locked} is set`}>
+            <span>Auto-check off</span>
+          </Tip>
+        ) : (
+          <Tip content={s.auto_check ? "Checks github.com about every 6 hours" : "Only when you click Check for updates"}>
+            <button className="rounded px-1 hover:bg-accent hover:text-foreground" onClick={() => u.setAuto(!s.auto_check)}>
+              Auto-check {s.auto_check ? "on" : "off"}
+            </button>
+          </Tip>
+        )}
+      </div>
+    );
+  }
+  return (
+    <div className="border-t px-4 py-2.5">
+      {body}
+      {skew}
+    </div>
+  );
+}
+
+/** What Restart has to wait for: a consented action (from Rust), or one of the background jobs. */
+function blockerLabel(busy: BusyStatus | null, job: JobId | undefined): string | null {
+  if (busy?.label) return busy.label;
+  if (job) return `the ${JOB_LABEL[job].toLowerCase()}`;
+  return null;
 }
 
 /** Running total of space hullspace has actually freed (purges and cache cleans). */

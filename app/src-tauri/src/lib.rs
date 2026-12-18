@@ -1,6 +1,17 @@
 //! Tauri shell over hullspace-core. Commands are read-only except `propose`/`execute`, which go
 //! through the core's consent gate exactly like the CLI does.
 
+#[cfg(all(feature = "updater", feature = "e2e"))]
+compile_error!("feature \"updater\" is for release builds only and must never be combined with \"e2e\"");
+
+mod busy;
+mod update_rules;
+#[cfg(feature = "updater")]
+mod updates;
+#[cfg(not(feature = "updater"))]
+#[path = "updates_off.rs"]
+mod updates;
+
 use hullspace_core::caches::{self, Cache};
 use hullspace_core::clean::{evaluate, plan as clean_plan, PlanItem, Verdict};
 use hullspace_core::consent::{Action, ConsentGate, Proposal};
@@ -171,7 +182,7 @@ fn overview_of(idx: &Index) -> anyhow::Result<Overview> {
         }
     }
     let mut families: Vec<(String, u64)> = families.into_iter().collect();
-    families.sort_by(|a, b| b.1.cmp(&a.1));
+    families.sort_by_key(|f| std::cmp::Reverse(f.1));
     let wts = worktrees::rows(idx, 14);
     Ok(Overview {
         root: idx.root.clone(),
@@ -251,6 +262,8 @@ struct QuarantineView {
     batches: Vec<Batch>,
     retention_days: u64,
     live_bytes: u64,
+    /// Batch folders whose manifest this version can't read (written by a newer hullspace). Left untouched.
+    unreadable: usize,
 }
 
 #[tauri::command]
@@ -258,7 +271,7 @@ fn quarantine_view() -> CmdResult<QuarantineView> {
     let batches: Vec<Batch> = quarantine::load_all().map_err(err)?.into_iter().filter(|b| b.live().next().is_some()).collect();
     let live_bytes = batches.iter().map(|b| b.live_bytes()).sum();
     let retention_days = Policy::load(None).map_err(err)?.quarantine_days;
-    Ok(QuarantineView { batches, retention_days, live_bytes })
+    Ok(QuarantineView { batches, retention_days, live_bytes, unreadable: quarantine::unreadable().len() })
 }
 
 #[derive(Serialize)]
@@ -310,9 +323,80 @@ async fn propose(gate: State<'_, Arc<ConsentGate>>, action: Action) -> CmdResult
 #[tauri::command]
 async fn execute(app: AppHandle, gate: State<'_, Arc<ConsentGate>>, token: String, typed: String) -> CmdResult<ActionReport> {
     let gate = gate.inner().clone();
-    let report = blocking(move || gate.execute(&token, &typed)).await?;
+    // Held until the work itself ends (even if this command's caller goes away), so a quit or an update
+    // install waits for it.
+    let g = busy::BusyGuard::enter(gate.label(&token).unwrap_or("an action"))?;
+    let report = blocking(move || {
+        let _g = g;
+        gate.execute(&token, &typed)
+    })
+    .await?;
     update_tray(&app);
     Ok(report)
+}
+
+/// "Quit when done" in the quit-blocked banner: quit as soon as the running action finishes.
+#[tauri::command]
+fn quit_when_done() {
+    busy::quit_when_idle();
+}
+
+/// "Keep running" in the quit-blocked banner.
+#[tauri::command]
+fn keep_running() {
+    busy::keep_running();
+}
+
+#[tauri::command]
+fn busy_status() -> busy::BusyStatus {
+    busy::status()
+}
+
+#[derive(Clone, Serialize)]
+struct QuitBlocked {
+    label: String,
+}
+
+/// A quit (menu, tray, window close) arrived while an action runs: keep going, bring the window up and say so.
+fn quit_blocked(app: &AppHandle, label: String) {
+    show_main(app);
+    let _ = app.emit("quit-blocked", QuitBlocked { label });
+}
+
+/// The macOS app menu, with Quit as our own item: the standard one terminates the process directly, without
+/// the exit request that lets a running action hold the quit.
+fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    use tauri::menu::{PredefinedMenuItem as P, Submenu};
+    let quit = MenuItem::with_id(app, "app-quit", "Quit Hullspace", true, Some("CmdOrCtrl+Q"))?;
+    let app_menu = Submenu::with_items(
+        app,
+        "Hullspace",
+        true,
+        &[
+            &P::about(app, None, None)?,
+            &P::separator(app)?,
+            &P::services(app, None)?,
+            &P::separator(app)?,
+            &P::hide(app, None)?,
+            &P::hide_others(app, None)?,
+            &P::show_all(app, None)?,
+            &P::separator(app)?,
+            &quit,
+        ],
+    )?;
+    let edit = Submenu::with_items(
+        app,
+        "Edit",
+        true,
+        &[&P::undo(app, None)?, &P::redo(app, None)?, &P::separator(app)?, &P::cut(app, None)?, &P::copy(app, None)?, &P::paste(app, None)?, &P::select_all(app, None)?],
+    )?;
+    let window = Submenu::with_items(
+        app,
+        "Window",
+        true,
+        &[&P::minimize(app, None)?, &P::maximize(app, None)?, &P::separator(app)?, &P::close_window(app, None)?],
+    )?;
+    Menu::with_items(app, &[&app_menu, &edit, &window])
 }
 
 #[tauri::command]
@@ -472,9 +556,19 @@ pub fn run() {
         hullspace_core::analytics::track("app_open", serde_json::json!({}));
         hullspace_core::analytics::spawn_flusher();
     }
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(feature = "updater")]
+    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build()).manage(updates::State::default());
+    let app = builder
         .manage(Arc::new(ConsentGate::new()))
+        .menu(app_menu)
+        .on_menu_event(|app, e| {
+            if e.id() == "app-quit" {
+                app.exit(0);
+            }
+        })
         .setup(|app| {
+            busy::init(app.handle().clone());
             // Menu bar item: it only shows status and opens the window. It never cleans anything.
             let open = MenuItem::with_id(app, "open", "Open Hullspace", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
@@ -488,6 +582,7 @@ pub fn run() {
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, e| match e.id.as_ref() {
                     "open" => show_main(app),
+                    // Goes through the exit request, so a running action holds it (see the run loop below).
                     "quit" => app.exit(0),
                     _ => {}
                 })
@@ -498,6 +593,15 @@ pub fn run() {
                 })
                 .build(app)?;
             watch_health(app.handle().clone());
+            // Warn when the Homebrew CLI is older than this app: they share ~/.hullspace.
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                if update_rules::detect_cli_skew(&handle.package_info().version.to_string()) {
+                    let _ = handle.emit("update-state", updates::status(&handle));
+                }
+            });
+            #[cfg(feature = "updater")]
+            updates::spawn_background(app.handle().clone());
             #[cfg(feature = "e2e")]
             if let (Ok(path), Some(win)) = (std::env::var("HULLSPACE_E2E_SCRIPT"), app.get_webview_window("main")) {
                 let js = std::fs::read_to_string(path)?;
@@ -534,6 +638,13 @@ pub fn run() {
             telemetry_set,
             telemetry_dismiss,
             track_view,
+            updates::update_status,
+            updates::update_check,
+            updates::update_restart,
+            updates::update_set_auto,
+            quit_when_done,
+            keep_running,
+            busy_status,
             #[cfg(feature = "e2e")]
             e2e_exists,
             #[cfg(feature = "e2e")]
@@ -543,6 +654,23 @@ pub fn run() {
             #[cfg(feature = "e2e")]
             e2e_report
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running hullspace");
+        .build(tauri::generate_context!())
+        .expect("error while building hullspace");
+    // Every way out (menu Quit, tray Quit, closing the window) arrives here first. While an action runs the
+    // first one is held and explained; a second within 10 s goes through (the explicit "stop it now").
+    app.run(|app, event| match event {
+        tauri::RunEvent::ExitRequested { api, code, .. } if code != Some(tauri::RESTART_EXIT_CODE) => {
+            if let Some(label) = busy::block_quit(std::time::Instant::now()) {
+                api.prevent_exit();
+                quit_blocked(app, label);
+            }
+        }
+        tauri::RunEvent::WindowEvent { label, event: tauri::WindowEvent::CloseRequested { api, .. }, .. } if label == "main" => {
+            if let Some(what) = busy::block_quit(std::time::Instant::now()) {
+                api.prevent_close();
+                quit_blocked(app, what);
+            }
+        }
+        _ => {}
+    });
 }

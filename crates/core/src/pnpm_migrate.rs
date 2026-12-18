@@ -183,6 +183,7 @@ fn git_ok(dir: &Path, args: &[&str]) -> Result<()> {
 const TOUCHED: [&str; 4] = ["pnpm-lock.yaml", ".npmrc", "pnpm-workspace.yaml", "package.json"];
 
 pub(crate) fn run(project: &Path) -> Result<ActionReport> {
+    crate::compat::guard_mutation()?;
     let p = plan(project);
     if !p.refuse.is_empty() {
         bail!("not migrating: {}", p.refuse.join("; "));

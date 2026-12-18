@@ -44,6 +44,7 @@ pub fn root() -> Result<PathBuf> {
 
 impl Batch {
     pub(crate) fn new() -> Result<Batch> {
+        crate::compat::guard_mutation()?;
         // Unique even when two batches start in the same second.
         let base = now();
         let qroot = root()?;
@@ -170,6 +171,22 @@ pub fn load_all() -> Result<Vec<Batch>> {
     Ok(batches)
 }
 
+/// Batch folders that hold something but whose manifest is missing or can't be read, most likely written by a
+/// newer hullspace. [`load_all`] skips them, so they are counted here and shown as needing a newer version
+/// rather than silently disappearing. Empty folders (an interrupted start) don't count.
+pub fn unreadable() -> Vec<PathBuf> {
+    let Ok(dirs) = root().and_then(|r| Ok(std::fs::read_dir(r)?)) else { return vec![] };
+    let mut out: Vec<PathBuf> = dirs
+        .flatten()
+        .map(|d| d.path())
+        .filter(|p| p.is_dir() && !p.is_symlink())
+        .filter(|p| std::fs::read_dir(p).is_ok_and(|mut it| it.next().is_some()))
+        .filter(|p| std::fs::read(p.join("manifest.json")).ok().and_then(|d| serde_json::from_slice::<Batch>(&d).ok()).is_none())
+        .collect();
+    out.sort();
+    out
+}
+
 pub fn find(batch_id: &str) -> Result<Batch> {
     load_all()?.into_iter().find(|b| b.id == batch_id).context("no such quarantine batch")
 }
@@ -205,6 +222,7 @@ fn is_inside(path: &Path, dir: &Path) -> bool {
 }
 
 pub(crate) fn restore(batch_id: &str, items: Option<&[usize]>) -> Result<ActionReport> {
+    crate::compat::guard_mutation()?;
     let mut batch = find(batch_id)?;
     let dir = batch.dir()?;
     let mut report = ActionReport { batch_id: Some(batch.id.clone()), ..Default::default() };
@@ -285,6 +303,7 @@ fn delete_stored(stored: &Path) -> std::io::Result<()> {
 /// Purge exactly the entries the user approved: `(batch id, entry ids)` captured when the proposal was shown.
 /// Anything added to a batch after that (a clean still filling it) is neither deleted nor forgotten.
 pub(crate) fn purge(approved: &[(String, Vec<usize>)], backup: Option<&crate::policy::Backup>) -> Result<ActionReport> {
+    crate::compat::guard_mutation()?;
     let qroot = root()?;
     let mut report = ActionReport::default();
     for (batch_id, ids) in approved {
@@ -400,5 +419,28 @@ mod rename_tests {
         std::fs::write(dir.join("manifest.json"), manifest.to_string()).unwrap();
         let b = super::find("123").unwrap();
         assert_eq!(b.entries[0].stored, dir.join("0-node_modules"));
+    }
+}
+
+#[cfg(test)]
+mod unreadable_tests {
+    /// A batch whose manifest this version can't read is counted, not hidden; empty folders and good batches aren't.
+    #[test]
+    fn counts_batches_with_unreadable_manifests() {
+        let _env = crate::util::TEST_ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let t = tempfile::tempdir().unwrap();
+        std::env::set_var("HULLSPACE_HOME", t.path().join("hs"));
+        let q = super::root().unwrap();
+        std::fs::create_dir_all(q.join("1-empty")).unwrap();
+        std::fs::create_dir_all(q.join("2-newer/0-node_modules")).unwrap();
+        std::fs::write(q.join("2-newer/journal.jsonl"), "{}\n").unwrap();
+        std::fs::create_dir_all(q.join("3-garbled")).unwrap();
+        std::fs::write(q.join("3-garbled/manifest.json"), "{\"format\":2}").unwrap();
+        let src = t.path().join("p/node_modules");
+        std::fs::create_dir_all(&src).unwrap();
+        let mut ok = super::Batch::new().unwrap();
+        ok.move_in(&src, "node-modules", 1, "", None).unwrap();
+        assert_eq!(super::unreadable(), vec![q.join("2-newer"), q.join("3-garbled")]);
+        assert_eq!(super::load_all().unwrap().len(), 1);
     }
 }

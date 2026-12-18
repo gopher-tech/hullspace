@@ -30,3 +30,26 @@ jobs:
         working-directory: app
       - run: cargo test --workspace
       - run: cargo clippy --workspace
+      # Release-only code (feature "updater") must compile and pass its tests here, with no key anywhere.
+      - run: cargo clippy -p hullspace-app --features updater --no-deps --all-targets -- -D warnings
+      - run: cargo test -p hullspace-app --features updater
+      # The updater key, endpoint and versions a release depends on; fails if any drift.
+      - run: scripts/check-release-config
+      # The same checks against throwaway public keys: the key pin, a key rotation, the cask's auto_updates rule.
+      - run: scripts/test-release-scripts
+      - name: Shell scripts
+        run: |
+          scripts=(scripts/release scripts/release-verify scripts/render-homebrew scripts/check-release-config scripts/test-release-scripts)
+          if command -v shellcheck >/dev/null; then
+            shellcheck "${scripts[@]}"
+          else
+            echo "::warning::shellcheck isn't on this runner; only checking syntax"
+            for s in "${scripts[@]}"; do bash -n "$s"; done
+          fi
+      - name: Homebrew formula and cask render and pass brew style
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+        run: |
+          zeros=0000000000000000000000000000000000000000000000000000000000000000
+          scripts/render-homebrew 0.0.0 "$zeros" "$zeros" "$RUNNER_TEMP/tap"
+          brew style "$RUNNER_TEMP/tap/Formula/hullspace.rb" "$RUNNER_TEMP/tap/Casks/hullspace-app.rb"

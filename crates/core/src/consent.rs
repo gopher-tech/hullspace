@@ -72,6 +72,21 @@ enum Prepared {
 }
 
 impl Prepared {
+    /// For people: "Restart after {label} finishes", "Hullspace is finishing {label}."
+    fn label(&self) -> &'static str {
+        match self {
+            Prepared::Artifacts(..) => "the move to quarantine",
+            Prepared::Worktrees(..) => "the worktree move",
+            Prepared::Caches(..) => "the cache cleanup",
+            Prepared::Restore(..) => "the restore",
+            Prepared::Purge(..) => "the purge",
+            Prepared::Prune(..) => "the worktree prune",
+            Prepared::RestoreBackup(..) => "the backup restore",
+            Prepared::MigratePnpm(..) => "the pnpm migration",
+            Prepared::Offload(..) => "the archive to the backup target",
+        }
+    }
+
     /// The kind of action, for usage stats. Never anything about the items themselves.
     fn kind(&self) -> &'static str {
         match self {
@@ -100,6 +115,8 @@ impl ConsentGate {
     }
 
     pub fn propose(&self, action: Action) -> Result<Proposal> {
+        // Say so now, before anyone types a confirmation, if a newer hullspace wrote this data.
+        crate::compat::check()?;
         let (mut p, prepared) = prepare(action)?;
         if p.count == 0 {
             bail!("nothing to do");
@@ -122,6 +139,11 @@ impl ConsentGate {
         Ok(p)
     }
 
+    /// What a pending proposal will do, in a few words ("the purge"), for "Restart after the purge finishes".
+    pub fn label(&self, token: &str) -> Option<&'static str> {
+        self.pending.lock().unwrap().get(token).map(|(_, prepared)| prepared.label())
+    }
+
     pub fn cancel(&self, token: &str) {
         if let Some((_, prepared)) = self.pending.lock().unwrap().remove(token) {
             crate::analytics::track("action_cancelled", serde_json::json!({ "action": prepared.kind() }));
@@ -129,6 +151,7 @@ impl ConsentGate {
     }
 
     pub fn execute(&self, token: &str, typed_confirmation: &str) -> Result<ActionReport> {
+        crate::compat::guard_mutation()?;
         let (proposal, prepared) = {
             let mut pending = self.pending.lock().unwrap();
             pending.retain(|_, (p, _)| p.expires_at > now());

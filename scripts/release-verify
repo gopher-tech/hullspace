@@ -1,0 +1,197 @@
+#!/usr/bin/env bash
+# release-verify — fail unless a release's files are exactly what users and the updater must get.
+#
+#   scripts/release-verify DIR X.Y.Z                      # the 7 release files in DIR (before upload)
+#   scripts/release-verify DIR X.Y.Z --expect-published   # same, plus every latest.json URL answers 200
+#   scripts/release-verify DIR X.Y.Z --app-only           # just DIR/Hullspace.app (right after the build)
+#
+# Used by scripts/release (on the build, on out/, and on the draft's downloaded copies) and by
+# .github/workflows/tap-bump.yml (on the published release's assets). Needs macOS (codesign, spctl, stapler)
+# and minisign. Read-only: it unpacks into temporary folders and removes them.
+#
+# The updater signature is checked against the signing key pinned in scripts/check-release-config of this
+# checkout (PUBKEY: the key installed apps trust today), which must be the release tag (scripts/release checks
+# HEAD == origin/main before tagging it; tap-bump checks out the tag). check-release-config also checks that the
+# key built into the app is the pinned one (or, during a key rotation, the pinned next key).
+set -euo pipefail
+
+TEAM=HLGNVK2AMX
+# Same text as REQUIREMENT in app/src-tauri/src/update_rules.rs (a unit test there checks they match).
+REQ='anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "HLGNVK2AMX"'
+REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+
+die() { echo "release-verify: FAILED: $*" >&2; exit 1; }
+ok() { echo "  ok  $*"; }
+
+[ $# -ge 2 ] && [ $# -le 3 ] || die "usage: scripts/release-verify DIR X.Y.Z [--app-only|--expect-published]"
+DIR=$(cd "$1" && pwd) || die "no folder $1"
+V=$2
+MODE=${3:-}
+case $MODE in "" | --app-only | --expect-published) ;; *) die "unknown option $MODE" ;; esac
+[[ $V =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "version '$V' is not X.Y.Z"
+[ "$(uname -s)" = Darwin ] || die "needs macOS (codesign, spctl, stapler)"
+
+TAG="v$V"
+URL="https://github.com/gopher-tech/hullspace/releases/download/$TAG/Hullspace.app.tar.gz"
+CLI="hullspace-$V-macos-universal.tar.gz"
+DMG="Hullspace_${V}_universal.dmg"
+EXPECTED=("$CLI" "$DMG" Hullspace.dmg Hullspace.app.tar.gz Hullspace.app.tar.gz.sig latest.json SHA256SUMS)
+
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/hullspace-verify.XXXXXX")
+trap 'rm -rf "$TMP"' EXIT
+
+# Developer ID of team HLGNVK2AMX: our designated requirement, the team in the signature, and the authority.
+check_identity() { # path what
+  local info
+  codesign --verify --strict -R="$REQ" "$1" 2>"$TMP/cs.err" || die "$2: not signed by Developer ID $TEAM: $(cat "$TMP/cs.err")"
+  info=$(codesign -dv --verbose=2 "$1" 2>&1) || die "$2: codesign -dv failed"
+  grep -qx "TeamIdentifier=$TEAM" <<<"$info" || die "$2: TeamIdentifier is not $TEAM"
+  grep -q '^Authority=Developer ID Application: ' <<<"$info" || die "$2: not signed with a Developer ID Application certificate"
+  ok "$2: Developer ID Application, team $TEAM"
+}
+
+# Gatekeeper's verdict must be "Notarized Developer ID". Where assessments are turned off for the whole machine
+# (some CI runners) spctl only says "override=security disabled"; then the notarization ticket check that always
+# follows (stapler validate) is what proves notarization, and this says so.
+assess() { # what spctl-args...
+  local what=$1 out
+  shift
+  out=$(spctl "$@" 2>&1) || die "$what: Gatekeeper rejects it: $out"
+  if grep -q '^source=Notarized Developer ID$' <<<"$out"; then
+    ok "$what: Gatekeeper accepts it (Notarized Developer ID)"
+  elif grep -q 'override=security disabled' <<<"$out" && spctl --status 2>&1 | grep -q 'assessments disabled'; then
+    echo "  --  $what: Gatekeeper assessments are disabled on this machine; relying on the stapled ticket check"
+  else
+    die "$what: not notarized ($out)"
+  fi
+}
+
+check_app() { # path-to-Hullspace.app
+  local app=$1 plist short id
+  [ -d "$app" ] || die "no $app"
+  codesign --verify --deep --strict "$app" 2>"$TMP/cs.err" || die "Hullspace.app: codesign --verify --deep --strict: $(cat "$TMP/cs.err")"
+  check_identity "$app" "Hullspace.app"
+  assess Hullspace.app -a -t exec -vv "$app"
+  # The same notarization check the app runs on a downloaded update (update_rules::notarization_verify); it
+  # works even where Gatekeeper assessments are off.
+  codesign --verify -R=notarized "$app" 2>"$TMP/cs.err" || die "Hullspace.app: not notarized: $(cat "$TMP/cs.err")"
+  ok "Hullspace.app: notarization ticket for this code"
+  xcrun stapler validate "$app" >"$TMP/st.out" 2>&1 || die "Hullspace.app: no stapled notarization ticket: $(cat "$TMP/st.out")"
+  ok "Hullspace.app: notarization ticket stapled"
+  plist="$app/Contents/Info.plist"
+  short=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")
+  id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")
+  [ "$short" = "$V" ] || die "Hullspace.app: CFBundleShortVersionString is $short, not $V"
+  [ "$id" = app.hullspace ] || die "Hullspace.app: CFBundleIdentifier is $id, not app.hullspace"
+  ok "Hullspace.app: version $V, app.hullspace"
+}
+
+if [ "$MODE" = --app-only ]; then
+  echo "release-verify: $DIR/Hullspace.app for $V"
+  check_app "$DIR/Hullspace.app"
+  echo "release-verify: OK"
+  exit 0
+fi
+
+echo "release-verify: $DIR for $TAG"
+
+# --- the file set and checksums --------------------------------------------------------------------------
+actual=$(cd "$DIR" && find . -mindepth 1 -maxdepth 1 -print | sed 's|^\./||' | LC_ALL=C sort)
+expected=$(printf '%s\n' "${EXPECTED[@]}" | LC_ALL=C sort)
+[ "$actual" = "$expected" ] || die "files in $DIR are not exactly the 7 release files.
+expected:
+$expected
+found:
+$actual"
+for f in "${EXPECTED[@]}"; do
+  [ -f "$DIR/$f" ] && [ ! -L "$DIR/$f" ] || die "$f is not a regular file"
+done
+ok "exactly the 7 release files"
+
+sums_names=$(awk '{print $2}' "$DIR/SHA256SUMS" | LC_ALL=C sort)
+[ "$sums_names" = "$(printf '%s\n' "${EXPECTED[@]}" | grep -vx SHA256SUMS | LC_ALL=C sort)" ] || die "SHA256SUMS does not list exactly the other 6 files"
+grep -Eqv '^[0-9a-f]{64}  [^ ]+$' "$DIR/SHA256SUMS" && die "SHA256SUMS has a malformed line"
+(cd "$DIR" && shasum -a 256 -c SHA256SUMS >"$TMP/sums.out" 2>&1) || die "SHA256SUMS does not match: $(cat "$TMP/sums.out")"
+ok "SHA256SUMS matches all 6 files"
+cmp -s "$DIR/$DMG" "$DIR/Hullspace.dmg" || die "Hullspace.dmg differs from $DMG"
+ok "Hullspace.dmg is the same file as $DMG"
+
+# --- updater bundle: layout the updater installs, then the app inside -------------------------------------
+top=$(tar -tzf "$DIR/Hullspace.app.tar.gz" | cut -d/ -f1 | LC_ALL=C sort -u)
+[ "$top" = Hullspace.app ] || die "Hullspace.app.tar.gz must hold only Hullspace.app/ (the updater drops the first path component); top level is: $top"
+mkdir "$TMP/app"
+tar -xzf "$DIR/Hullspace.app.tar.gz" -C "$TMP/app"
+ok "Hullspace.app.tar.gz holds Hullspace.app/ only"
+check_app "$TMP/app/Hullspace.app"
+
+# --- DMG ------------------------------------------------------------------------------------------------
+assess "$DMG" -a -t open --context context:primary-signature -vv "$DIR/$DMG"
+check_identity "$DIR/$DMG" "$DMG"
+xcrun stapler validate "$DIR/$DMG" >"$TMP/st.out" 2>&1 || die "$DMG: no stapled notarization ticket: $(cat "$TMP/st.out")"
+ok "$DMG: notarization ticket stapled"
+
+# --- CLI tarball (same layout as v0.1.2: hullspace + LICENSE) -------------------------------------------
+listing=$(tar -tzf "$DIR/$CLI" | LC_ALL=C sort)
+[ "$listing" = "$(printf '%s\n' LICENSE hullspace)" ] || die "$CLI must hold exactly hullspace and LICENSE; has: $listing"
+mkdir "$TMP/cli"
+tar -xzf "$DIR/$CLI" -C "$TMP/cli"
+check_identity "$TMP/cli/hullspace" "CLI"
+cli_v=$("$TMP/cli/hullspace" --version) || die "CLI: --version failed"
+grep -Fq "$V" <<<"$cli_v" || die "CLI: --version says '$cli_v', not $V"
+[ -s "$TMP/cli/LICENSE" ] || die "CLI: LICENSE is empty"
+ok "CLI: $cli_v, LICENSE included"
+
+# --- updater signature: the key installed apps trust, and it names this version ---------------------------
+MINISIGN=${MINISIGN:-minisign} # scripts/release passes the binary it resolved and hashed in preflight
+command -v "$MINISIGN" >/dev/null || die "minisign isn't installed (brew install minisign)"
+pubkey=$("$REPO/scripts/check-release-config" --signing-pubkey) || die "scripts/check-release-config failed for this checkout"
+base64 -D <<<"$pubkey" >"$TMP/key.pub" || die "the signing pubkey isn't base64"
+base64 -D <"$DIR/Hullspace.app.tar.gz.sig" >"$TMP/bundle.minisig" || die "Hullspace.app.tar.gz.sig isn't base64"
+trusted=$("$MINISIGN" -V -Q -p "$TMP/key.pub" -m "$DIR/Hullspace.app.tar.gz" -x "$TMP/bundle.minisig" 2>"$TMP/ms.err") ||
+  die "Hullspace.app.tar.gz.sig does not verify with the signing key pinned in check-release-config (wrong key?): $(cat "$TMP/ms.err")"
+tr '\t' '\n' <<<"$trusted" | grep -qx "version:$V" || die "the signature's trusted comment does not name version:$V: $trusted"
+ok "updater signature: the pinned signing key, signed version $V"
+
+# --- latest.json ----------------------------------------------------------------------------------------
+/usr/bin/python3 -I - "$DIR/latest.json" "$DIR/Hullspace.app.tar.gz.sig" "$V" "$URL" <<'PY' || die "latest.json is wrong (see above)"
+import json, sys
+from datetime import datetime
+path, sig_path, version, url = sys.argv[1:5]
+j = json.load(open(path))
+sig = open(sig_path).read()
+errors = []
+if j.get("version") != version:
+    errors.append(f"version is {j.get('version')!r}, not {version}")
+if not isinstance(j.get("notes"), str):
+    errors.append("notes must be a string")
+try:
+    datetime.strptime(j.get("pub_date", ""), "%Y-%m-%dT%H:%M:%SZ")
+except ValueError:
+    errors.append(f"pub_date {j.get('pub_date')!r} is not RFC 3339 UTC (YYYY-MM-DDTHH:MM:SSZ)")
+want = {"darwin-aarch64", "darwin-x86_64", "darwin-aarch64-app", "darwin-x86_64-app"}
+plats = j.get("platforms", {})
+if set(plats) != want:
+    errors.append(f"platforms are {sorted(plats)}, expected {sorted(want)}")
+for name, p in plats.items():
+    if p.get("signature") != sig:
+        errors.append(f"{name}: signature differs from Hullspace.app.tar.gz.sig")
+    if p.get("url") != url:
+        errors.append(f"{name}: url is {p.get('url')!r}, expected {url}")
+for e in errors:
+    print("latest.json: " + e, file=sys.stderr)
+sys.exit(1 if errors else 0)
+PY
+ok "latest.json: version $V, 4 platforms, signature and browser URL for $TAG"
+
+# --- the repo this was built from agrees -----------------------------------------------------------------
+cfg_v=$("$REPO/scripts/check-release-config") || die "scripts/check-release-config failed for this checkout"
+[ "$cfg_v" = "$V" ] || die "this checkout is version $cfg_v, not $V (check out $TAG)"
+ok "checkout is $V and passes check-release-config"
+
+if [ "$MODE" = --expect-published ]; then
+  code=$(curl -sIL -o /dev/null -w '%{http_code}' --max-time 60 "$URL") || code=000
+  [ "$code" = 200 ] || die "$URL answers $code, not 200"
+  ok "latest.json URL answers 200"
+fi
+
+echo "release-verify: OK"
