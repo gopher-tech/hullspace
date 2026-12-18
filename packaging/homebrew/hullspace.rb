@@ -7,9 +7,16 @@ class Hullspace < Formula
   homepage "https://hullspace.app"
   license "Apache-2.0"
 
+  # One universal binary for both Mac chips (Homebrew allows url only under on_arm / on_intel).
   on_macos do
-    url "https://github.com/gopher-tech/hullspace/releases/download/v0.1.2/hullspace-0.1.2-macos-universal.tar.gz"
-    sha256 "03f1612e412359d7e1d84b9dd172e21c8c79fb396ec140916ddf49c38282f0b6"
+    on_arm do
+      url "https://github.com/gopher-tech/hullspace/releases/download/v0.1.2/hullspace-0.1.2-macos-universal.tar.gz"
+      sha256 "03f1612e412359d7e1d84b9dd172e21c8c79fb396ec140916ddf49c38282f0b6"
+    end
+    on_intel do
+      url "https://github.com/gopher-tech/hullspace/releases/download/v0.1.2/hullspace-0.1.2-macos-universal.tar.gz"
+      sha256 "03f1612e412359d7e1d84b9dd172e21c8c79fb396ec140916ddf49c38282f0b6"
+    end
   end
 
   on_linux do

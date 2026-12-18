@@ -358,7 +358,15 @@ pub(crate) fn offload(items: &[(PathBuf, OffloadKind, u64)], policy: &Policy) ->
             Err(err) => {
                 // Put it back right away; it never left this disk.
                 let back = crate::quarantine::restore(&batch.id, Some(&[entry.id]));
-                batch = crate::quarantine::find(&batch.id)?;
+                // Restoring its only item removes the batch; carry on in a new one for the rest.
+                batch = match crate::quarantine::find(&batch.id) {
+                    Ok(b) => b,
+                    Err(_) => {
+                        let b = Batch::new()?;
+                        report.batch_id = Some(b.id.clone());
+                        b
+                    }
+                };
                 let restored = back.as_ref().is_ok_and(|r| r.skipped.is_empty());
                 report.skipped.push((
                     path.clone(),
@@ -424,6 +432,36 @@ mod tests {
         let c = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
         // SAFETY: valid path and two timevals.
         unsafe { libc::utimes(c.as_ptr(), tv.as_ptr()) };
+    }
+
+    /// A failed archive puts the item back and the offload goes on with the next one.
+    #[test]
+    fn failed_archive_leaves_items_in_place_and_continues() {
+        let _env = crate::util::TEST_ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let t = tempfile::tempdir().unwrap();
+        let t = t.path().canonicalize().unwrap();
+        std::env::set_var("HULLSPACE_HOME", t.join("hs"));
+        let mut policy = Policy::default();
+        policy.backup.target = t.join("nas").display().to_string();
+        policy.backup.kinds = vec!["all".into()];
+        let a = t.join("a.mov");
+        let b = t.join("b.mov");
+        for f in [&a, &b] {
+            std::fs::write(f, "v".repeat(20_000)).unwrap();
+            age(f, 200);
+            // Unreadable, so tar fails partway: the archive step fails after the move into quarantine.
+            std::fs::set_permissions(f, std::os::unix::fs::PermissionsExt::from_mode(0o000)).unwrap();
+        }
+        let items = vec![(a.clone(), OffloadKind::LargeFile, 20_000), (b.clone(), OffloadKind::LargeFile, 20_000)];
+        let r = offload(&items, &policy).expect("a failed archive is a skip, not an error");
+        assert!(r.done.is_empty());
+        assert_eq!(r.skipped.len(), 2, "both tried: {:?}", r.skipped);
+        assert!(r.skipped.iter().all(|(_, why)| why.starts_with("archive failed, left in place")), "{:?}", r.skipped);
+        assert!(a.is_file() && b.is_file(), "both back where they were");
+        for f in [&a, &b] {
+            std::fs::set_permissions(f, std::os::unix::fs::PermissionsExt::from_mode(0o644)).unwrap();
+        }
+        assert!(crate::quarantine::load_all().unwrap().iter().all(|b| b.live().next().is_none()), "nothing left in quarantine");
     }
 
     /// Archive → verify → quarantine; restore brings it back; purge doesn't archive it a second time.

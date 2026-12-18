@@ -22,7 +22,8 @@ done
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 
-# render SRC DST  then pairs of  REGEX REPLACEMENT. Each REGEX is a whole-line match and must hit exactly one line.
+# render SRC DST  then pairs of  REGEX REPLACEMENT. Each REGEX is a whole-line match and must hit exactly one line,
+# or N lines when written "N<TAB>REGEX" (the macOS url sits under both on_arm and on_intel).
 render() {
   local src=$1 dst=$2
   shift 2
@@ -31,18 +32,21 @@ import os, re, sys
 src, dst, *pairs = sys.argv[1:]
 lines = open(src).read().split("\n")
 for pattern, replacement in zip(pairs[::2], pairs[1::2]):
+    want, _, pattern = pattern.rpartition("\t")
+    want = int(want or 1)
     rx = re.compile(pattern)
     hits = [i for i, line in enumerate(lines) if rx.fullmatch(line)]
-    if len(hits) != 1:
-        sys.exit(f"render-homebrew: {src}: /{pattern}/ matched {len(hits)} lines, expected exactly 1")
+    if len(hits) != want:
+        sys.exit(f"render-homebrew: {src}: /{pattern}/ matched {len(hits)} lines, expected exactly {want}")
     replacement, _, next_sha = replacement.partition("\t+sha256:")
-    lines[hits[0]] = replacement
-    if next_sha:
-        i = hits[0] + 1
-        m = re.fullmatch(r'(\s+)sha256 "[0-9a-f]{64}"', lines[i]) if i < len(lines) else None
-        if not m:
-            sys.exit(f"render-homebrew: {src}: the line after /{pattern}/ isn't a sha256 line")
-        lines[i] = f'{m.group(1)}sha256 "{next_sha}"'
+    for hit in hits:
+        lines[hit] = replacement
+        if next_sha:
+            i = hit + 1
+            m = re.fullmatch(r'(\s+)sha256 "[0-9a-f]{64}"', lines[i]) if i < len(lines) else None
+            if not m:
+                sys.exit(f"render-homebrew: {src}: the line after /{pattern}/ isn't a sha256 line")
+            lines[i] = f'{m.group(1)}sha256 "{next_sha}"'
 os.makedirs(os.path.dirname(dst), exist_ok=True)
 tmp = dst + ".tmp"
 with open(tmp, "w") as f:
@@ -60,8 +64,8 @@ DL='https://github\.com/gopher-tech/hullspace/releases/download'
 dl='https://github.com/gopher-tech/hullspace/releases/download'
 TAB=$'\t'
 render "$REPO/packaging/homebrew/hullspace.rb" "$outdir/Formula/hullspace.rb" \
-  "    url \"$DL/v$V/hullspace-$V-macos-universal\\.tar\\.gz\"" \
-  "    url \"$dl/v$version/hullspace-$version-macos-universal.tar.gz\"$TAB+sha256:$cli_sha" \
+  "2$TAB      url \"$DL/v$V/hullspace-$V-macos-universal\\.tar\\.gz\"" \
+  "      url \"$dl/v$version/hullspace-$version-macos-universal.tar.gz\"$TAB+sha256:$cli_sha" \
   "      url \"$DL/v$V/hullspace-$V-linux-x86_64\\.tar\\.gz\"" \
   "      url \"$dl/v$version/hullspace-$version-linux-x86_64.tar.gz\"$TAB+sha256:$linux_x64_sha" \
   "      url \"$DL/v$V/hullspace-$V-linux-aarch64\\.tar\\.gz\"" \

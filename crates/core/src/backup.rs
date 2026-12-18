@@ -174,7 +174,7 @@ pub(crate) fn archive(stored: &Path, original: &Path, what: &str, bytes: u64, cf
         .stdout(Stdio::piped())
         .spawn()
         .context("starting zstd")?;
-    let mut hasher = Command::new("shasum").args(["-a", "256"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().context("starting shasum")?;
+    let mut hasher = sha256_cmd().stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().context("starting shasum")?;
 
     let (archive, mut sink, mut sink_child): (String, Box<dyn Write>, Option<Child>) = match &target {
         Target::Ssh { host, base } => {
@@ -251,7 +251,7 @@ pub(crate) fn archive(stored: &Path, original: &Path, what: &str, bytes: u64, cf
             Target::Local(base) => {
                 let f = base.join(&rel);
                 let part = f.with_extension("zst.part");
-                let got = Command::new("shasum").args(["-a", "256"]).arg(&part).output()?;
+                let got = sha256_cmd().arg(&part).output()?;
                 let got = String::from_utf8_lossy(&got.stdout).split_whitespace().next().unwrap_or("").to_string();
                 if got != sha256 {
                     bail!("the local copy doesn't match its checksum");
@@ -328,7 +328,7 @@ fn restore_record(rec: &Record) -> Result<crate::quarantine::ActionReport> {
         Some((host, f)) => ssh(host).arg(format!("cat {}", q(f))).stdin(Stdio::null()).stdout(Stdio::piped()).spawn()?,
         None => Command::new("cat").arg(&rec.archive).stdout(Stdio::piped()).spawn()?,
     };
-    let mut hasher = Command::new("shasum").args(["-a", "256"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
+    let mut hasher = sha256_cmd().stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
     let mut z = Command::new(&zstd).args(["-q", "-d", "-c"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
     let tmp = rec.original.with_file_name(format!(
         ".hullspace-restore-{}",
@@ -400,6 +400,19 @@ fn restore_record(rec: &Record) -> Result<crate::quarantine::ActionReport> {
         output: vec![format!("restored from {}", rec.archive)],
         ..Default::default()
     })
+}
+
+
+/// A SHA-256 hasher command printing "<hex>  <name>": `shasum` ships with macOS, `sha256sum` with Linux
+/// (shasum is a Perl script that minimal Linux systems lack).
+fn sha256_cmd() -> Command {
+    if cfg!(target_os = "linux") {
+        Command::new("sha256sum")
+    } else {
+        let mut c = Command::new("shasum");
+        c.args(["-a", "256"]);
+        c
+    }
 }
 
 #[cfg(test)]

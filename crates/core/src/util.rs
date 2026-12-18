@@ -151,12 +151,14 @@ pub fn open_by_any(path: &Path) -> Option<bool> {
 #[cfg(target_os = "linux")]
 pub fn open_by_any(path: &Path) -> Option<bool> {
     for (pid, _) in linux::own_processes()? {
-        // A process can exit between the listing and this read; a vanished process holds nothing open.
-        let Ok(fds) = std::fs::read_dir(format!("/proc/{pid}/fd")) else {
-            if Path::new(&format!("/proc/{pid}")).exists() {
-                return None;
-            }
-            continue;
+        let fds = match std::fs::read_dir(format!("/proc/{pid}/fd")) {
+            Ok(fds) => fds,
+            // The kernel hides the files of some of your own processes (setuid, not dumpable); lsof on macOS
+            // skips them the same way.
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => continue,
+            // Exited between the listing and this read, or a zombie: it holds nothing open.
+            Err(_) if linux::gone_or_zombie(pid) => continue,
+            Err(_) => return None,
         };
         for fd in fds.flatten() {
             if std::fs::read_link(fd.path()).is_ok_and(|t| t.starts_with(path)) {
@@ -170,6 +172,15 @@ pub fn open_by_any(path: &Path) -> Option<bool> {
 #[cfg(target_os = "linux")]
 pub(crate) mod linux {
     use std::os::unix::fs::MetadataExt;
+
+    /// The process has exited, or is a zombie waiting to be reaped (no open files either way).
+    pub fn gone_or_zombie(pid: u32) -> bool {
+        match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+            // "pid (comm) S ...": the state follows the last ')' (comm may hold spaces or parens).
+            Ok(s) => s.rsplit_once(')').and_then(|(_, rest)| rest.split_whitespace().next()).is_some_and(|st| st == "Z" || st == "X"),
+            Err(_) => true,
+        }
+    }
 
     /// (pid, short name) of this user's processes. None if /proc couldn't be read.
     pub fn own_processes() -> Option<Vec<(u32, String)>> {
