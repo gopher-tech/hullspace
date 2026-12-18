@@ -92,8 +92,13 @@ pub fn plan(project: &Path) -> Plan {
     if git(&p.repo, &["symbolic-ref", "-q", "HEAD"]).is_none() {
         p.refuse.push("HEAD is detached; check out a branch first".into());
     }
-    if let Some(who) = process_cwds().as_deref().and_then(|c| process_in(c, &p.repo)) {
-        p.refuse.push(format!("{who} is running in this repo"));
+    match process_cwds() {
+        None => p.refuse.push("couldn't check for running processes".into()),
+        Some(c) => {
+            if let Some(who) = process_in(&c, &p.repo) {
+                p.refuse.push(format!("{who} is running in this repo"));
+            }
+        }
     }
     let stamp = now();
     p.branch = format!("hullspace/pnpm-{stamp}");

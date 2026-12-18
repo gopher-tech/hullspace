@@ -174,10 +174,11 @@ pub(crate) fn quarantine_artifacts(items: &[(PathBuf, u64)], policy: &Policy) ->
     let mut activity = HashMap::new();
     let cwds = process_cwds();
     let cmdlines = crate::util::process_cmdlines();
-    if cwds.is_none() {
-        report.output.push("note: couldn't check for running processes (lsof failed)".into());
-    }
     for (path, bytes) in items {
+        if cwds.is_none() {
+            report.skipped.push((path.clone(), "couldn't check for running processes".into()));
+            continue;
+        }
         if let Err(why) = revalidate(path, policy, &mut activity) {
             report.skipped.push((path.clone(), why));
             continue;

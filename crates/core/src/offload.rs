@@ -310,11 +310,16 @@ fn revalidate(path: &Path, kind: OffloadKind, cfg: &Offload, cwds: Option<&[(Pat
                 return Err(format!("{linked} linked worktrees use this repo"));
             }
         }
-        if let Some(who) = cwds.and_then(|c| crate::util::process_in(c, path)) {
+        let Some(cwds) = cwds else { return Err("couldn't check for running processes".into()) };
+        if let Some(who) = crate::util::process_in(cwds, path) {
             return Err(format!("{who} is running inside it"));
         }
-    } else if crate::util::run("lsof", &["-t", "--", &path.to_string_lossy()], None).is_some_and(|o| !o.trim().is_empty()) {
-        return Err("a program has it open".into());
+    } else {
+        match crate::util::open_by_any(path) {
+            Some(false) => {}
+            Some(true) => return Err("a program has it open".into()),
+            None => return Err("couldn't check whether a program has it open".into()),
+        }
     }
     Ok(())
 }
@@ -414,7 +419,7 @@ mod tests {
     }
 
     fn age(path: &Path, days: u64) {
-        let t = (now() - days * 86400) as libc::time_t;
+        let t = (now() - days * 86400) as _;
         let tv = [libc::timeval { tv_sec: t, tv_usec: 0 }; 2];
         let c = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
         // SAFETY: valid path and two timevals.

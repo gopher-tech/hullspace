@@ -76,7 +76,9 @@ pub fn run(program: &str, args: &[&str], dir: Option<&Path>) -> Option<String> {
 }
 
 /// Working directories of running processes, with a label for each. Used so a dev server or agent
-/// session never has its folder moved from under it. None if `lsof` couldn't run.
+/// session never has its folder moved from under it. None if they couldn't be read: callers must then
+/// refuse to move anything, never assume nothing is running.
+#[cfg(target_os = "macos")]
 pub fn process_cwds() -> Option<Vec<(PathBuf, String)>> {
     let out = run("lsof", &["-a", "-d", "cwd", "-F", "pcn", "-u", &unsafe { libc::getuid() }.to_string()], None)?;
     let mut cwds = Vec::new();
@@ -92,7 +94,14 @@ pub fn process_cwds() -> Option<Vec<(PathBuf, String)>> {
     Some(cwds)
 }
 
-/// Full command lines of this user's processes (pid, command). Empty if `ps` fails.
+#[cfg(target_os = "linux")]
+pub fn process_cwds() -> Option<Vec<(PathBuf, String)>> {
+    let procs = linux::own_processes()?;
+    Some(procs.into_iter().filter_map(|(pid, name)| Some((std::fs::read_link(format!("/proc/{pid}/cwd")).ok()?, format!("{name} (pid {pid})")))).collect())
+}
+
+/// Full command lines of this user's processes (pid, command). Empty if they couldn't be read.
+#[cfg(target_os = "macos")]
 pub fn process_cmdlines() -> Vec<(String, String)> {
     let uid = unsafe { libc::getuid() }.to_string();
     run("ps", &["-ww", "-U", &uid, "-o", "pid=,command="], None)
@@ -104,6 +113,78 @@ pub fn process_cmdlines() -> Vec<(String, String)> {
             Some((pid.to_string(), cmd.trim().to_string()))
         })
         .collect()
+}
+
+#[cfg(target_os = "linux")]
+pub fn process_cmdlines() -> Vec<(String, String)> {
+    linux::own_processes()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|(pid, _)| {
+            let raw = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+            let cmd = raw.split(|b| *b == 0).filter(|a| !a.is_empty()).map(|a| String::from_utf8_lossy(a).into_owned()).collect::<Vec<_>>().join(" ");
+            (!cmd.is_empty()).then(|| (pid.to_string(), cmd))
+        })
+        .collect()
+}
+
+/// Whether any of this user's processes has a file at or below `path` open. None if that couldn't be
+/// determined: callers must treat None as "in use".
+#[cfg(target_os = "macos")]
+pub fn open_by_any(path: &Path) -> Option<bool> {
+    // lsof exits 1 both when nothing has the file open and when it fails, so tell them apart by output:
+    // "nothing open" is exit 1 with nothing on stdout or stderr.
+    let out = std::process::Command::new("lsof")
+        .args(["-t", "--"])
+        .arg(path)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    match out.status.code() {
+        Some(0) => Some(!stdout.trim().is_empty()),
+        Some(1) if stdout.trim().is_empty() && out.stderr.is_empty() => Some(false),
+        _ => None,
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub fn open_by_any(path: &Path) -> Option<bool> {
+    for (pid, _) in linux::own_processes()? {
+        // A process can exit between the listing and this read; a vanished process holds nothing open.
+        let Ok(fds) = std::fs::read_dir(format!("/proc/{pid}/fd")) else {
+            if Path::new(&format!("/proc/{pid}")).exists() {
+                return None;
+            }
+            continue;
+        };
+        for fd in fds.flatten() {
+            if std::fs::read_link(fd.path()).is_ok_and(|t| t.starts_with(path)) {
+                return Some(true);
+            }
+        }
+    }
+    Some(false)
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) mod linux {
+    use std::os::unix::fs::MetadataExt;
+
+    /// (pid, short name) of this user's processes. None if /proc couldn't be read.
+    pub fn own_processes() -> Option<Vec<(u32, String)>> {
+        let uid = unsafe { libc::getuid() };
+        let mut out = vec![];
+        for e in std::fs::read_dir("/proc").ok()?.flatten() {
+            let Some(pid) = e.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) else { continue };
+            if !e.metadata().is_ok_and(|m| m.uid() == uid) || pid == std::process::id() {
+                continue;
+            }
+            let name = std::fs::read_to_string(e.path().join("comm")).unwrap_or_default().trim().to_string();
+            out.push((pid, name));
+        }
+        Some(out)
+    }
 }
 
 /// A process whose command line mentions a path inside `dir` (its executable or an argument).
