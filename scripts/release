@@ -4,13 +4,14 @@
 #   scripts/release X.Y.Z [--notes FILE]
 #   scripts/release --check-key          # only check the updater key, its password and minisign; builds nothing
 #
-# One tag (vX.Y.Z), one GitHub release, exactly 7 files:
+# One tag (vX.Y.Z), one GitHub release, exactly 9 files:
 #   hullspace-X.Y.Z-macos-universal.tar.gz   CLI (Developer ID signed, notarized) + LICENSE
+#   hullspace-X.Y.Z-linux-{x86_64,aarch64}.tar.gz   CLI for Linux (static musl, built with cargo zigbuild) + LICENSE
 #   Hullspace_X.Y.Z_universal.dmg            app (signed, notarized, stapled)
 #   Hullspace.dmg                            the same DMG under the name hullspace.app's Download button uses
 #   Hullspace.app.tar.gz (+ .sig)            the in-app updater's bundle, signed with the updater key
 #   latest.json                              what installed apps read to find the update
-#   SHA256SUMS                               of the other 6
+#   SHA256SUMS                               of the other 8
 #
 # It stops at the first problem. Nothing leaves this Mac until every check has passed twice (on the build and
 # on out/); then it pushes the tag, uploads a draft, downloads the draft again and re-checks it, and asks
@@ -138,13 +139,14 @@ TAG="v$V"
 OUT="$REPO/out"
 BUNDLE="$REPO/target/universal-apple-darwin/release/bundle"
 CLI_TGZ="hullspace-$V-macos-universal.tar.gz"
+LINUX_TGZ=("hullspace-$V-linux-x86_64.tar.gz" "hullspace-$V-linux-aarch64.tar.gz")
 DMG="Hullspace_${V}_universal.dmg"
 
 # --- preflight: everything that can be checked before building, and before anything is written remotely ---
 step "Preflight for $TAG"
 [ "$(uname -s)" = Darwin ] || die "releases are built on macOS"
 [ -t 0 ] || die "run this from a terminal: it asks for the updater key password and for confirmations"
-for tool in git gh pnpm cargo rustup lipo codesign ditto xcrun shasum curl; do
+for tool in git gh pnpm cargo rustup lipo codesign ditto xcrun shasum curl zig cargo-zigbuild; do
   command -v "$tool" >/dev/null || die "$tool isn't installed"
 done
 resolve_minisign
@@ -187,7 +189,7 @@ else
 fi
 
 installed=$(rustup target list --installed)
-for t in aarch64-apple-darwin x86_64-apple-darwin; do
+for t in aarch64-apple-darwin x86_64-apple-darwin x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
   grep -qx "$t" <<<"$installed" || die "Rust target $t missing: rustup target add $t"
 done
 
@@ -259,6 +261,17 @@ notarize "$WORK/hullspace.zip" CLI
 mkdir "$OUT"
 COPYFILE_DISABLE=1 /usr/bin/tar --no-mac-metadata -czf "$OUT/$CLI_TGZ" -C "$WORK" hullspace -C "$REPO" LICENSE
 
+# --- Linux CLI: static musl binaries, no signing (Linux has no equivalent; SHA256SUMS covers them) -----------
+step "CLI for Linux: build"
+i=0
+for t in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
+  env -u TAURI_SIGNING_PRIVATE_KEY -u TAURI_SIGNING_PRIVATE_KEY_PASSWORD cargo zigbuild --release --locked -p hullspace --target "$t"
+  mkdir "$WORK/$t"
+  cp "target/$t/release/hullspace" "$WORK/$t/hullspace"
+  COPYFILE_DISABLE=1 /usr/bin/tar --no-mac-metadata -czf "$OUT/${LINUX_TGZ[$i]}" -C "$WORK/$t" hullspace -C "$REPO" LICENSE
+  i=$((i + 1))
+done
+
 # --- app -------------------------------------------------------------------------------------------------
 # No updater key or password in this environment: pnpm, vite and the build scripts never see either. No Apple ID
 # either: Tauri notarizes with the API key, or (keychain profile) only signs.
@@ -322,16 +335,16 @@ with open(tmp, "w") as f:
     f.write("\n")
 os.replace(tmp, os.path.join(out, "latest.json"))
 PY
-(cd "$OUT" && shasum -a 256 "$CLI_TGZ" "$DMG" Hullspace.dmg Hullspace.app.tar.gz Hullspace.app.tar.gz.sig latest.json >SHA256SUMS)
+(cd "$OUT" && shasum -a 256 "$CLI_TGZ" "${LINUX_TGZ[@]}" "$DMG" Hullspace.dmg Hullspace.app.tar.gz Hullspace.app.tar.gz.sig latest.json >SHA256SUMS)
 
-# --- gate 2: the 7 files, exactly as they will be uploaded ----------------------------------------------------
+# --- gate 2: the 9 files, exactly as they will be uploaded ----------------------------------------------------
 step "Gate 2: out/"
 scripts/release-verify "$OUT" "$V"
 
 # --- publish -----------------------------------------------------------------------------------------------
 step "Publish"
 ls -l "$OUT"
-ask "Everything checks out. Push tag $TAG and upload these 7 files as a DRAFT release?" || die "stopped before pushing anything"
+ask "Everything checks out. Push tag $TAG and upload these 9 files as a DRAFT release?" || die "stopped before pushing anything"
 git tag -a "$TAG" -m "$TAG"
 TAG_PUSHED=1
 git push origin "$TAG"

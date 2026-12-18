@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # release-verify — fail unless a release's files are exactly what users and the updater must get.
 #
-#   scripts/release-verify DIR X.Y.Z                      # the 7 release files in DIR (before upload)
+#   scripts/release-verify DIR X.Y.Z                      # the 9 release files in DIR (before upload)
 #   scripts/release-verify DIR X.Y.Z --expect-published   # same, plus every latest.json URL answers 200
 #   scripts/release-verify DIR X.Y.Z --app-only           # just DIR/Hullspace.app (right after the build)
 #
@@ -35,7 +35,9 @@ TAG="v$V"
 URL="https://github.com/gopher-tech/hullspace/releases/download/$TAG/Hullspace.app.tar.gz"
 CLI="hullspace-$V-macos-universal.tar.gz"
 DMG="Hullspace_${V}_universal.dmg"
-EXPECTED=("$CLI" "$DMG" Hullspace.dmg Hullspace.app.tar.gz Hullspace.app.tar.gz.sig latest.json SHA256SUMS)
+LINUX_X64="hullspace-$V-linux-x86_64.tar.gz"
+LINUX_ARM="hullspace-$V-linux-aarch64.tar.gz"
+EXPECTED=("$CLI" "$LINUX_X64" "$LINUX_ARM" "$DMG" Hullspace.dmg Hullspace.app.tar.gz Hullspace.app.tar.gz.sig latest.json SHA256SUMS)
 
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/hullspace-verify.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT
@@ -98,7 +100,7 @@ echo "release-verify: $DIR for $TAG"
 # --- the file set and checksums --------------------------------------------------------------------------
 actual=$(cd "$DIR" && find . -mindepth 1 -maxdepth 1 -print | sed 's|^\./||' | LC_ALL=C sort)
 expected=$(printf '%s\n' "${EXPECTED[@]}" | LC_ALL=C sort)
-[ "$actual" = "$expected" ] || die "files in $DIR are not exactly the 7 release files.
+[ "$actual" = "$expected" ] || die "files in $DIR are not exactly the 9 release files.
 expected:
 $expected
 found:
@@ -106,13 +108,13 @@ $actual"
 for f in "${EXPECTED[@]}"; do
   [ -f "$DIR/$f" ] && [ ! -L "$DIR/$f" ] || die "$f is not a regular file"
 done
-ok "exactly the 7 release files"
+ok "exactly the 9 release files"
 
 sums_names=$(awk '{print $2}' "$DIR/SHA256SUMS" | LC_ALL=C sort)
-[ "$sums_names" = "$(printf '%s\n' "${EXPECTED[@]}" | grep -vx SHA256SUMS | LC_ALL=C sort)" ] || die "SHA256SUMS does not list exactly the other 6 files"
+[ "$sums_names" = "$(printf '%s\n' "${EXPECTED[@]}" | grep -vx SHA256SUMS | LC_ALL=C sort)" ] || die "SHA256SUMS does not list exactly the other 8 files"
 grep -Eqv '^[0-9a-f]{64}  [^ ]+$' "$DIR/SHA256SUMS" && die "SHA256SUMS has a malformed line"
 (cd "$DIR" && shasum -a 256 -c SHA256SUMS >"$TMP/sums.out" 2>&1) || die "SHA256SUMS does not match: $(cat "$TMP/sums.out")"
-ok "SHA256SUMS matches all 6 files"
+ok "SHA256SUMS matches all 8 files"
 cmp -s "$DIR/$DMG" "$DIR/Hullspace.dmg" || die "Hullspace.dmg differs from $DMG"
 ok "Hullspace.dmg is the same file as $DMG"
 
@@ -140,6 +142,24 @@ cli_v=$("$TMP/cli/hullspace" --version) || die "CLI: --version failed"
 grep -Fq "$V" <<<"$cli_v" || die "CLI: --version says '$cli_v', not $V"
 [ -s "$TMP/cli/LICENSE" ] || die "CLI: LICENSE is empty"
 ok "CLI: $cli_v, LICENSE included"
+
+# --- Linux CLI: can't run here, so check what it is: a static ELF for the right CPU, of this version -------
+check_linux() { # tarball  file(1) arch text
+  local d="$TMP/linux-$2"
+  listing=$(tar -tzf "$DIR/$1" | LC_ALL=C sort)
+  [ "$listing" = "$(printf '%s\n' LICENSE hullspace)" ] || die "$1 must hold exactly hullspace and LICENSE; has: $listing"
+  mkdir "$d"
+  tar -xzf "$DIR/$1" -C "$d"
+  desc=$(file -b "$d/hullspace")
+  [[ $desc == ELF\ 64-bit* ]] || die "$1: hullspace is not a 64-bit ELF binary: $desc"
+  grep -Fq "$2" <<<"$desc" || die "$1: hullspace is not built for $2: $desc"
+  grep -Eq 'statically linked|static-pie linked' <<<"$desc" || die "$1: hullspace is not statically linked: $desc"
+  LC_ALL=C grep -aFq "$V" "$d/hullspace" || die "$1: the binary doesn't contain its version $V"
+  [ -s "$d/LICENSE" ] || die "$1: LICENSE is empty"
+  ok "$1: static $2 ELF, version $V, LICENSE included"
+}
+check_linux "$LINUX_X64" x86-64
+check_linux "$LINUX_ARM" aarch64
 
 # --- updater signature: the key installed apps trust, and it names this version ---------------------------
 MINISIGN=${MINISIGN:-minisign} # scripts/release passes the binary it resolved and hashed in preflight

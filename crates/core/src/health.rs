@@ -40,6 +40,7 @@ pub const DISK_CRITICAL: u64 = 10 << 30;
 /// A single process holding more than this share of RAM is called out by name.
 const HOG_SHARE: f64 = 0.4;
 
+#[cfg(target_os = "macos")]
 fn sysctl<T: Copy>(name: &str) -> Option<T> {
     let c = std::ffi::CString::new(name).ok()?;
     let mut v: T = unsafe { std::mem::zeroed() };
@@ -71,20 +72,63 @@ fn footprints() -> Vec<(i32, String, u64)> {
     out
 }
 
-#[cfg(not(target_os = "macos"))]
+/// Resident memory of this user's processes, from /proc/<pid>/status (VmRSS).
+#[cfg(target_os = "linux")]
+fn footprints() -> Vec<(i32, String, u64)> {
+    crate::util::linux::own_processes()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|(pid, name)| {
+            let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+            Some((pid as i32, name, kib_field(&status, "VmRSS:")?))
+        })
+        .collect()
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn footprints() -> Vec<(i32, String, u64)> {
     vec![]
+}
+
+/// A "Name:   1234 kB" line of /proc/meminfo or /proc/<pid>/status, in bytes.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn kib_field(text: &str, key: &str) -> Option<u64> {
+    let line = text.lines().find(|l| l.starts_with(key))?;
+    let kib: u64 = line[key.len()..].split_whitespace().next()?.parse().ok()?;
+    Some(kib * 1024)
+}
+
+/// (RAM total, pressure 1/2/4, swap used, swap total).
+#[cfg(target_os = "macos")]
+fn memory() -> (u64, u32, u64, u64) {
+    let ram_total: u64 = sysctl("hw.memsize").unwrap_or(0);
+    let pressure: u32 = sysctl::<i32>("kern.memorystatus_vm_pressure_level").unwrap_or(1).max(0) as u32;
+    let (swap_used, swap_total) = sysctl::<libc::xsw_usage>("vm.swapusage").map(|s| (s.xsu_used, s.xsu_total)).unwrap_or((0, 0));
+    (ram_total, pressure, swap_used, swap_total)
+}
+
+/// Linux has no pressure level like macOS's; MemAvailable under 10% of RAM counts as warning and under
+/// 5% as critical.
+#[cfg(target_os = "linux")]
+fn memory() -> (u64, u32, u64, u64) {
+    let m = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
+    let total = kib_field(&m, "MemTotal:").unwrap_or(0);
+    let avail = kib_field(&m, "MemAvailable:").unwrap_or(total);
+    let swap_total = kib_field(&m, "SwapTotal:").unwrap_or(0);
+    let swap_used = swap_total.saturating_sub(kib_field(&m, "SwapFree:").unwrap_or(swap_total));
+    let pressure = if total == 0 { 1 } else if avail * 20 < total { 4 } else if avail * 10 < total { 2 } else { 1 };
+    (total, pressure, swap_used, swap_total)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn memory() -> (u64, u32, u64, u64) {
+    (0, 1, 0, 0)
 }
 
 /// Take a reading. Cheap (well under 100 ms): safe to call every few seconds.
 pub fn check(top_n: usize) -> Health {
     let disk_free = disk_free(&home()).unwrap_or(0);
-    let ram_total: u64 = sysctl("hw.memsize").unwrap_or(0);
-    let pressure: u32 = sysctl::<i32>("kern.memorystatus_vm_pressure_level").unwrap_or(1).max(0) as u32;
-    #[cfg(target_os = "macos")]
-    let (swap_used, swap_total) = sysctl::<libc::xsw_usage>("vm.swapusage").map(|s| (s.xsu_used, s.xsu_total)).unwrap_or((0, 0));
-    #[cfg(not(target_os = "macos"))]
-    let (swap_used, swap_total) = (0u64, 0u64);
+    let (ram_total, pressure, swap_used, swap_total) = memory();
 
     let mut procs = footprints();
     procs.sort_by_key(|p| std::cmp::Reverse(p.2));
@@ -104,7 +148,7 @@ pub fn check(top_n: usize) -> Health {
         problems.push((Level::Warn, format!("Disk low: {} free", human(disk_free))));
     }
     match pressure {
-        4 => problems.push((Level::Critical, "Memory pressure critical: the Mac may freeze or restart".into())),
+        4 => problems.push((Level::Critical, "Memory pressure critical: the machine may freeze or restart".into())),
         2 => problems.push((Level::Warn, "Memory pressure high".into())),
         _ => {}
     }
@@ -134,6 +178,14 @@ pub fn check(top_n: usize) -> Health {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn kib_fields_parse_as_bytes() {
+        let m = "MemTotal:       16303856 kB\nMemAvailable:    8000000 kB\nSwapTotal:             0 kB\n";
+        assert_eq!(kib_field(m, "MemTotal:"), Some(16303856 * 1024));
+        assert_eq!(kib_field(m, "SwapTotal:"), Some(0));
+        assert_eq!(kib_field(m, "SwapFree:"), None);
+    }
 
     #[test]
     fn reads_this_machine() {

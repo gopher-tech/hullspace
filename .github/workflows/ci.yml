@@ -51,5 +51,27 @@ jobs:
           HOMEBREW_NO_AUTO_UPDATE: "1"
         run: |
           zeros=0000000000000000000000000000000000000000000000000000000000000000
-          scripts/render-homebrew 0.0.0 "$zeros" "$zeros" "$RUNNER_TEMP/tap"
+          scripts/render-homebrew 0.0.0 "$zeros" "$zeros" "$zeros" "$zeros" "$RUNNER_TEMP/tap"
           brew style "$RUNNER_TEMP/tap/Formula/hullspace.rb" "$RUNNER_TEMP/tap/Casks/hullspace-app.rb"
+
+  # The CLI on Linux: tests (the /proc process checks run for real here) and the static musl release builds.
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          components: clippy
+          targets: x86_64-unknown-linux-musl,aarch64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: cargo test -p hullspace-core -p hullspace
+      - run: cargo clippy -p hullspace-core -p hullspace --all-targets
+      - name: Static release builds (what scripts/release ships)
+        run: |
+          pip3 install --user ziglang==0.17.1
+          cargo install cargo-zigbuild --locked --version 0.25.0
+          for t in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
+            cargo zigbuild --release --locked -p hullspace --target "$t"
+            file "target/$t/release/hullspace" | tee /dev/stderr | grep -Eq 'statically linked|static-pie linked'
+          done
+          target/x86_64-unknown-linux-musl/release/hullspace --version

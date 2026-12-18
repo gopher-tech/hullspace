@@ -33,6 +33,8 @@ jobs:
     outputs:
       version: ${{ steps.sums.outputs.version }}
       cli_sha: ${{ steps.sums.outputs.cli_sha }}
+      linux_x64_sha: ${{ steps.sums.outputs.linux_x64_sha }}
+      linux_arm_sha: ${{ steps.sums.outputs.linux_arm_sha }}
       dmg_sha: ${{ steps.sums.outputs.dmg_sha }}
     env:
       GH_TOKEN: ${{ github.token }}
@@ -75,11 +77,16 @@ jobs:
         run: |
           V=${TAG#v}
           cli_sha=$(awk -v f="hullspace-$V-macos-universal.tar.gz" '$2 == f {print $1}' rel/SHA256SUMS)
+          linux_x64_sha=$(awk -v f="hullspace-$V-linux-x86_64.tar.gz" '$2 == f {print $1}' rel/SHA256SUMS)
+          linux_arm_sha=$(awk -v f="hullspace-$V-linux-aarch64.tar.gz" '$2 == f {print $1}' rel/SHA256SUMS)
           dmg_sha=$(awk -v f="Hullspace_${V}_universal.dmg" '$2 == f {print $1}' rel/SHA256SUMS)
-          [[ $V =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $cli_sha =~ ^[0-9a-f]{64}$ && $dmg_sha =~ ^[0-9a-f]{64}$ ]]
+          [[ $V =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          for sha in "$cli_sha" "$linux_x64_sha" "$linux_arm_sha" "$dmg_sha"; do [[ $sha =~ ^[0-9a-f]{64}$ ]]; done
           {
             echo "version=$V"
             echo "cli_sha=$cli_sha"
+            echo "linux_x64_sha=$linux_x64_sha"
+            echo "linux_arm_sha=$linux_arm_sha"
             echo "dmg_sha=$dmg_sha"
           } >>"$GITHUB_OUTPUT"
 
@@ -93,6 +100,8 @@ jobs:
       HOMEBREW_NO_AUTO_UPDATE: "1"
       V: ${{ needs.verify.outputs.version }}
       CLI_SHA: ${{ needs.verify.outputs.cli_sha }}
+      LINUX_X64_SHA: ${{ needs.verify.outputs.linux_x64_sha }}
+      LINUX_ARM_SHA: ${{ needs.verify.outputs.linux_arm_sha }}
       DMG_SHA: ${{ needs.verify.outputs.dmg_sha }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -101,7 +110,7 @@ jobs:
           persist-credentials: false
       - name: Render the formula and cask and run brew style
         run: |
-          scripts/render-homebrew "$V" "$CLI_SHA" "$DMG_SHA" "$RUNNER_TEMP/tap"
+          scripts/render-homebrew "$V" "$CLI_SHA" "$LINUX_X64_SHA" "$LINUX_ARM_SHA" "$DMG_SHA" "$RUNNER_TEMP/tap"
           brew style "$RUNNER_TEMP/tap/Formula/hullspace.rb" "$RUNNER_TEMP/tap/Casks/hullspace-app.rb"
 
   bump:
@@ -113,6 +122,8 @@ jobs:
     env:
       V: ${{ needs.verify.outputs.version }}
       CLI_SHA: ${{ needs.verify.outputs.cli_sha }}
+      LINUX_X64_SHA: ${{ needs.verify.outputs.linux_x64_sha }}
+      LINUX_ARM_SHA: ${{ needs.verify.outputs.linux_arm_sha }}
       DMG_SHA: ${{ needs.verify.outputs.dmg_sha }}
       MODE: ${{ vars.TAP_BUMP_MODE }}
     steps:
@@ -135,7 +146,7 @@ jobs:
           echo "newer=$newer" >>"$GITHUB_OUTPUT"
       - name: Render the formula and cask (the style job ran brew style on the same output)
         if: steps.newer.outputs.newer == 'yes'
-        run: scripts/render-homebrew "$V" "$CLI_SHA" "$DMG_SHA" tap
+        run: scripts/render-homebrew "$V" "$CLI_SHA" "$LINUX_X64_SHA" "$LINUX_ARM_SHA" "$DMG_SHA" tap
       - name: Commit and push (or open a pull request)
         if: steps.newer.outputs.newer == 'yes'
         env:

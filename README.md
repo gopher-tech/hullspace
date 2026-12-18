@@ -132,6 +132,13 @@ cargo build --release -p hullspace      # the CLI → target/release/hullspace
 cargo test --workspace
 ```
 
+### Linux (CLI only)
+
+The CLI runs on Linux (x86_64 and aarch64): `brew install gopher-tech/tap/hullspace` with Homebrew on Linux, or
+the static `hullspace-X.Y.Z-linux-<arch>.tar.gz` from a release (check it against `SHA256SUMS`). To build it,
+only Rust is needed: `cargo build --release -p hullspace` doesn't build the app, so `app/dist` isn't needed.
+Running processes are read from `/proc`; if they can't be, nothing is moved. The desktop app is macOS only.
+
 ## Desktop app
 
 ```sh

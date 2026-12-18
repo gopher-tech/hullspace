@@ -180,10 +180,11 @@ pub(crate) fn quarantine_worktrees(paths: &[PathBuf], min_idle_days: u64) -> Res
     let mut batch = Batch::new()?;
     let mut report = ActionReport { batch_id: Some(batch.id.clone()), ..Default::default() };
     let cwds = process_cwds();
-    if cwds.is_none() {
-        report.output.push("note: couldn't check for running processes (lsof failed)".into());
-    }
     for path in paths {
+        if cwds.is_none() {
+            report.skipped.push((path.clone(), "couldn't check for running processes".into()));
+            continue;
+        }
         let rv = review(path, min_idle_days);
         if let Err(why) = &rv.verdict {
             report.skipped.push((path.clone(), format!("no longer safe: {why}")));

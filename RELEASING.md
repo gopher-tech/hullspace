@@ -2,17 +2,18 @@
 
 ## How it works
 
-Every release is **one tag, `vX.Y.Z`, and one GitHub release with exactly 7 files**:
+Every release is **one tag, `vX.Y.Z`, and one GitHub release with exactly 9 files**:
 
 | File | What it is |
 |---|---|
-| `hullspace-X.Y.Z-macos-universal.tar.gz` | The CLI (universal, Developer ID signed, notarized) and `LICENSE`. The Homebrew formula installs it |
+| `hullspace-X.Y.Z-macos-universal.tar.gz` | The CLI (universal, Developer ID signed, notarized) and `LICENSE`. The Homebrew formula installs it on macOS |
+| `hullspace-X.Y.Z-linux-x86_64.tar.gz`, `…-linux-aarch64.tar.gz` | The CLI for Linux (static musl, so no glibc version to match) and `LICENSE`. The formula installs it on Linux. Not signed: Linux has no equivalent, `SHA256SUMS` covers them |
 | `Hullspace_X.Y.Z_universal.dmg` | The app (signed, notarized, stapled). The Homebrew cask installs it |
 | `Hullspace.dmg` | The same DMG under a fixed name, for the Download button on hullspace.app (`releases/latest/download/Hullspace.dmg`) |
 | `Hullspace.app.tar.gz` | The app for the in-app updater |
 | `Hullspace.app.tar.gz.sig` | Its signature, made with the updater key. The signature names the version |
 | `latest.json` | What installed apps read (`releases/latest/download/latest.json`) to find the update |
-| `SHA256SUMS` | Checksums of the other 6 |
+| `SHA256SUMS` | Checksums of the other 8 |
 
 Releases are built, signed and notarized **on the release Mac** by `scripts/release`. The Developer ID certificate
 and the updater key never leave that Mac, and no GitHub workflow holds signing material. Publishing the release is
@@ -30,7 +31,7 @@ brew install --cask gopher-tech/tap/hullspace-app   # desktop app
 | File | Purpose |
 |---|---|
 | `scripts/release` | Cuts a release from this Mac: build, sign, notarize, verify, tag, upload a draft, re-verify it, publish |
-| `scripts/release-verify` | Fails unless the 7 files are right: Developer ID of team HLGNVK2AMX, notarization, the updater signature and its version, `latest.json`, checksums |
+| `scripts/release-verify` | Fails unless the 9 files are right: Developer ID of team HLGNVK2AMX, notarization, the updater signature and its version, `latest.json`, checksums |
 | `scripts/check-release-config` | Fails if the updater key, endpoint, versions or the cask's `auto_updates` rule drift. Pins the signing key (and, during a rotation, the next key). Runs in CI and before every release |
 | `scripts/test-release-scripts` | Runs `check-release-config` against throwaway public keys: the pin, a key rotation, the `auto_updates` rule. Runs in CI |
 | `scripts/render-homebrew` | Writes the tap's formula and cask for a version from `packaging/homebrew/` |
@@ -95,6 +96,8 @@ brew install --cask gopher-tech/tap/hullspace-app   # desktop app
      the wrong key stops it here, before the build.
    - **CLI:** builds both architectures, `lipo`, signs with the hardened runtime, notarizes, and packs the binary
      with `LICENSE` (the same layout as v0.1.2).
+   - **Linux CLI:** `cargo zigbuild` for `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl`, each packed
+     with `LICENSE`. `release-verify` checks each is a static ELF for its CPU that contains its version.
    - **App:** `pnpm tauri build --target universal-apple-darwin --features updater`. Tauri signs the app (and with
      an API key also notarizes and staples it) and makes the DMG; the script then signs, notarizes and staples the
      DMG, and staples the app. Neither the updater
@@ -110,7 +113,7 @@ brew install --cask gopher-tech/tap/hullspace-app   # desktop app
      writes it.
    - Writes `latest.json` (4 darwin entries, all pointing at the browser URL of `Hullspace.app.tar.gz` on this
      tag, never api.github.com) and `SHA256SUMS`, each once.
-   - **Gate 2:** `release-verify out X.Y.Z` on the 7 files. The updater signature is checked against the signing
+   - **Gate 2:** `release-verify out X.Y.Z` on the 9 files. The updater signature is checked against the signing
      key pinned in `check-release-config` (`--signing-pubkey`), which during a key rotation differs from the key
      built into the app.
    - Asks, then pushes the tag and uploads a **draft** (never `--clobber`). Downloads the draft again, checks every
@@ -221,16 +224,22 @@ The updater key (`~/.tauri/hullspace.key`, key id `435E475957A6A7D7`) is what ev
 
 ## Platforms
 
-Today everything is macOS only: a universal (Apple silicon and Intel) app and CLI.
+| | App | CLI | Updates |
+|---|---|---|---|
+| macOS (universal) | DMG, Homebrew cask | Homebrew formula, tarball | in-app updater; tap bumped on publish |
+| Linux x86_64 / aarch64 | none | Homebrew formula (Linuxbrew), tarball | `brew upgrade`; tap bumped on publish |
 
-**Linux CLI (phase 2).** Do it when all of these are done:
+**Linux CLI.** Static musl binaries, cross-built on the release Mac with `cargo zigbuild` (one-time setup:
+`brew install zig cargo-zigbuild` and `rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl`).
+The `linux` CI job runs the core and CLI tests on Ubuntu and the same static builds. What differs on Linux:
 
-- feat/delete-now's cfg-gated `health.rs` and its `/proc`-based, fail-closed in-use check are merged
-- an Ubuntu CI job runs `cargo test -p hullspace-core -p hullspace`
-- static musl builds for x86_64 and aarch64 with `cargo-zigbuild`, named `hullspace-X.Y.Z-linux-<arch>.tar.gz`, are in
-  the same release and the same `SHA256SUMS` (and in `release-verify`'s expected files)
-- the formula has `on_macos` / `on_linux` (`on_intel`, `on_arm`) blocks, each url and sha256 set by `render-homebrew`
-- it's marked experimental in the README
+- Running processes come from `/proc` (`util::process_cwds`, `process_cmdlines`, `open_by_any`), not `lsof`/`ps`.
+  On every platform, a check that can't run means "in use": clean, worktree moves, offload and pnpm migration
+  refuse instead of going ahead.
+- `health` reads `/proc/meminfo` (memory and swap) and `/proc/<pid>/status` (VmRSS). Linux has no pressure level
+  like macOS's, so pressure is warning below 10% MemAvailable and critical below 5%.
+- No iCloud detection (macOS only); Dropbox and other sync roots are found the same way.
+- The app is macOS only.
 
 **Windows** is out of scope: the core uses Unix-only APIs, so it's a port, not a build.
 

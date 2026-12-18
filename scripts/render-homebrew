@@ -1,27 +1,29 @@
 #!/usr/bin/env bash
 # render-homebrew — write the tap's formula and cask for one release.
 #
-#   scripts/render-homebrew X.Y.Z CLI_SHA256 DMG_SHA256 OUTDIR
+#   scripts/render-homebrew X.Y.Z MACOS_CLI_SHA256 LINUX_X86_64_SHA256 LINUX_AARCH64_SHA256 DMG_SHA256 OUTDIR
 #
 # Reads packaging/homebrew/{hullspace.rb,hullspace-app.rb} and writes OUTDIR/Formula/hullspace.rb and
 # OUTDIR/Casks/hullspace-app.rb. Only these lines change, each matched by an anchored pattern that must match
 # exactly once (otherwise nothing is written and it exits 1):
 #   cask:    `  version "…"`  and  `  sha256 "…"`
-#   formula: `  url "https://github.com/gopher-tech/hullspace/releases/download/v…/hullspace-…-macos-universal.tar.gz"`
-#            and `  sha256 "…"`
+#   formula: each of the three `url "https://github.com/gopher-tech/hullspace/releases/download/v…/hullspace-…-<platform>.tar.gz"`
+#            lines (macos-universal, linux-x86_64, linux-aarch64), and the `sha256 "…"` line right after it
 # Used by .github/workflows/tap-bump.yml (into a checkout of the tap) and by CI with dummy values.
 set -euo pipefail
 
 die() { echo "render-homebrew: $*" >&2; exit 1; }
-[ $# -eq 4 ] || die "usage: scripts/render-homebrew X.Y.Z CLI_SHA256 DMG_SHA256 OUTDIR"
-version=$1 cli_sha=$2 dmg_sha=$3 outdir=$4
+[ $# -eq 6 ] || die "usage: scripts/render-homebrew X.Y.Z MACOS_CLI_SHA256 LINUX_X86_64_SHA256 LINUX_AARCH64_SHA256 DMG_SHA256 OUTDIR"
+version=$1 cli_sha=$2 linux_x64_sha=$3 linux_arm_sha=$4 dmg_sha=$5 outdir=$6
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "version '$version' is not X.Y.Z"
-[[ $cli_sha =~ ^[0-9a-f]{64}$ ]] || die "CLI sha256 '$cli_sha' is not 64 lowercase hex characters"
-[[ $dmg_sha =~ ^[0-9a-f]{64}$ ]] || die "DMG sha256 '$dmg_sha' is not 64 lowercase hex characters"
+for sha in "$cli_sha" "$linux_x64_sha" "$linux_arm_sha" "$dmg_sha"; do
+  [[ $sha =~ ^[0-9a-f]{64}$ ]] || die "sha256 '$sha' is not 64 lowercase hex characters"
+done
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 
-# render SRC DST  then pairs of  REGEX REPLACEMENT. Each REGEX is a whole-line match and must hit exactly one line.
+# render SRC DST  then pairs of  REGEX REPLACEMENT. Each REGEX is a whole-line match and must hit exactly one line,
+# or N lines when written "N<TAB>REGEX" (the macOS url sits under both on_arm and on_intel).
 render() {
   local src=$1 dst=$2
   shift 2
@@ -30,11 +32,21 @@ import os, re, sys
 src, dst, *pairs = sys.argv[1:]
 lines = open(src).read().split("\n")
 for pattern, replacement in zip(pairs[::2], pairs[1::2]):
+    want, _, pattern = pattern.rpartition("\t")
+    want = int(want or 1)
     rx = re.compile(pattern)
     hits = [i for i, line in enumerate(lines) if rx.fullmatch(line)]
-    if len(hits) != 1:
-        sys.exit(f"render-homebrew: {src}: /{pattern}/ matched {len(hits)} lines, expected exactly 1")
-    lines[hits[0]] = replacement
+    if len(hits) != want:
+        sys.exit(f"render-homebrew: {src}: /{pattern}/ matched {len(hits)} lines, expected exactly {want}")
+    replacement, _, next_sha = replacement.partition("\t+sha256:")
+    for hit in hits:
+        lines[hit] = replacement
+        if next_sha:
+            i = hit + 1
+            m = re.fullmatch(r'(\s+)sha256 "[0-9a-f]{64}"', lines[i]) if i < len(lines) else None
+            if not m:
+                sys.exit(f"render-homebrew: {src}: the line after /{pattern}/ isn't a sha256 line")
+            lines[i] = f'{m.group(1)}sha256 "{next_sha}"'
 os.makedirs(os.path.dirname(dst), exist_ok=True)
 tmp = dst + ".tmp"
 with open(tmp, "w") as f:
@@ -48,8 +60,14 @@ SHA='"[0-9a-f]{64}"'
 render "$REPO/packaging/homebrew/hullspace-app.rb" "$outdir/Casks/hullspace-app.rb" \
   "  version \"$V\"" "  version \"$version\"" \
   "  sha256 $SHA" "  sha256 \"$dmg_sha\""
+DL='https://github\.com/gopher-tech/hullspace/releases/download'
+dl='https://github.com/gopher-tech/hullspace/releases/download'
+TAB=$'\t'
 render "$REPO/packaging/homebrew/hullspace.rb" "$outdir/Formula/hullspace.rb" \
-  "  url \"https://github\\.com/gopher-tech/hullspace/releases/download/v$V/hullspace-$V-macos-universal\\.tar\\.gz\"" \
-  "  url \"https://github.com/gopher-tech/hullspace/releases/download/v$version/hullspace-$version-macos-universal.tar.gz\"" \
-  "  sha256 $SHA" "  sha256 \"$cli_sha\""
+  "2$TAB      url \"$DL/v$V/hullspace-$V-macos-universal\\.tar\\.gz\"" \
+  "      url \"$dl/v$version/hullspace-$version-macos-universal.tar.gz\"$TAB+sha256:$cli_sha" \
+  "      url \"$DL/v$V/hullspace-$V-linux-x86_64\\.tar\\.gz\"" \
+  "      url \"$dl/v$version/hullspace-$version-linux-x86_64.tar.gz\"$TAB+sha256:$linux_x64_sha" \
+  "      url \"$DL/v$V/hullspace-$V-linux-aarch64\\.tar\\.gz\"" \
+  "      url \"$dl/v$version/hullspace-$version-linux-aarch64.tar.gz\"$TAB+sha256:$linux_arm_sha"
 echo "rendered hullspace $version into $outdir/Formula/hullspace.rb and $outdir/Casks/hullspace-app.rb"
