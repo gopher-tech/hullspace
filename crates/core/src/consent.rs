@@ -35,6 +35,8 @@ pub enum Action {
     PruneWorktreeMetadata { mains: Vec<PathBuf> },
     RestoreBackup { id: String },
     MigratePnpm { project: PathBuf },
+    /// Archive dormant projects / large old files to the backup target, then quarantine the originals.
+    Offload { paths: Vec<PathBuf> },
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -66,6 +68,7 @@ enum Prepared {
     Prune(Vec<PathBuf>),
     RestoreBackup(String),
     MigratePnpm(PathBuf),
+    Offload(Vec<(PathBuf, crate::offload::OffloadKind, u64)>, Policy),
 }
 
 impl Prepared {
@@ -80,6 +83,7 @@ impl Prepared {
             Prepared::Prune(..) => "prune-worktree-metadata",
             Prepared::RestoreBackup(..) => "restore-backup",
             Prepared::MigratePnpm(..) => "migrate-pnpm",
+            Prepared::Offload(..) => "offload",
         }
     }
 }
@@ -149,6 +153,7 @@ impl ConsentGate {
     fn run(&self, prepared: Prepared) -> Result<ActionReport> {
         match prepared {
             Prepared::Artifacts(items, policy) => clean::quarantine_artifacts(&items, &policy),
+            Prepared::Offload(items, policy) => crate::offload::offload(&items, &policy),
             Prepared::Worktrees(paths, min_idle) => worktrees::quarantine_worktrees(&paths, min_idle),
             Prepared::Caches(ids) => {
                 let before = crate::ledger::free_before();
@@ -232,6 +237,35 @@ fn prepare(action: Action) -> Result<(Proposal, Prepared)> {
             let bytes = items.iter().map(|(_, b)| b).sum();
             let title = format!("Move {} build artifacts ({}) to quarantine", items.len(), human(bytes));
             Ok((proposal(title, lines, warnings, bytes, "yes", false), Prepared::Artifacts(items, policy)))
+        }
+        Action::Offload { paths } => {
+            let idx = Index::load()?;
+            let policy = Policy::load(None)?;
+            if policy.backup.target.trim().is_empty() {
+                bail!("no backup target is set; offloading only ever removes something after archiving it there. Set [backup] target in the policy");
+            }
+            let plan = crate::offload::plan(&idx, &policy);
+            let mut items = Vec::new();
+            let mut lines = Vec::new();
+            let mut warnings = Vec::new();
+            for path in &paths {
+                let item = plan.iter().find(|i| &i.path == path).with_context(|| format!("{} isn't in the last scan", path.display()))?;
+                if let Some(why) = &item.protected {
+                    bail!("{} is protected: {why}", item.rel);
+                }
+                lines.push(format!("{:>9}  {}  ({}, {}d idle)", human(item.bytes), item.rel, item.kind.slug(), item.idle_days));
+                warnings.extend(item.notes.iter().filter(|n| !n.starts_with("everything is committed")).map(|n| format!("{}: {n}", item.rel)));
+                items.push((path.clone(), item.kind, item.bytes));
+            }
+            let bytes = items.iter().map(|(_, _, b)| b).sum();
+            let title = format!("Archive {} items ({}) to {}", items.len(), human(bytes), policy.backup.target);
+            let mut p = proposal(title, lines, warnings, bytes, "archive", false);
+            p.note = format!(
+                "Each item is archived to {} and checked there, then moved to quarantine. If an archive fails, that item stays where it is. `hullspace restore` puts originals back; after a purge, `hullspace backups --restore <id>`.",
+                policy.backup.target
+            );
+            p.button = "Archive".into();
+            Ok((p, Prepared::Offload(items, policy)))
         }
         Action::QuarantineWorktrees { paths, min_idle_days } => {
             let mut lines = Vec::new();

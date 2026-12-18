@@ -2,6 +2,7 @@ mod backups;
 mod caches;
 mod clean;
 mod migrate;
+mod offload;
 mod quarantine;
 mod report;
 mod security;
@@ -28,10 +29,11 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Scan a folder (read-only) for artifacts and git checkouts; saves an index
+    /// Scan your home folder (read-only) for artifacts and git checkouts; saves an index
     Scan {
-        #[arg(default_value = ".")]
-        root: PathBuf,
+        /// Only scan this folder. By default the whole home folder is scanned (skipping ~/Library,
+        /// tool folders and app bundles), plus projects Unity Hub knows about elsewhere.
+        root: Option<PathBuf>,
     },
     /// Summarize the last scan
     Report {
@@ -39,6 +41,11 @@ enum Cmd {
         json: bool,
         #[arg(long, default_value_t = 15)]
         top: usize,
+    },
+    /// Dormant projects and large old files to archive to your backup target (dry run); --apply to review each
+    Offload {
+        #[arg(long)]
+        apply: bool,
     },
     /// Show what the policy would clean (dry run); --apply to review and approve
     Clean {
@@ -126,6 +133,7 @@ impl Cmd {
         match self {
             Cmd::Scan { .. } => "scan",
             Cmd::Report { .. } => "report",
+            Cmd::Offload { apply } => if *apply { "offload-apply" } else { "offload" },
             Cmd::Clean { apply, .. } => if *apply { "clean-apply" } else { "clean" },
             Cmd::Worktrees { remove, .. } => if *remove { "worktrees-remove" } else { "worktrees" },
             Cmd::MigrateCheck { .. } => "migrate-check",
@@ -243,7 +251,11 @@ fn run(cmd: Cmd) -> Result<()> {
             std::process::exit(match h.level { Level::Ok => 0, Level::Warn => 1, Level::Critical => 2 });
         }
         Cmd::Scan { root } => {
-            let idx = scan::run(&root, &|m| eprintln!("{m}"))?;
+            let progress = |m: String| eprintln!("{m}");
+            let idx = match &root {
+                Some(r) => scan::run(r, &progress)?,
+                None => scan::run_home(&progress)?,
+            };
             let alloc: u64 = idx.artifacts.iter().map(|a| a.size.allocated).sum();
             let recl: u64 = idx.artifacts.iter().map(|a| a.size.reclaimable).sum();
             println!(
@@ -256,6 +268,7 @@ fn run(cmd: Cmd) -> Result<()> {
             Ok(())
         }
         Cmd::Report { json, top } => report::cmd_report(json, top),
+        Cmd::Offload { apply } => offload::cmd_offload(apply),
         Cmd::Clean { apply, policy, kind } => clean::cmd_clean(apply, policy.as_deref(), &kind),
         Cmd::Worktrees { remove, prune_metadata, min_idle_days } => {
             worktrees::cmd_worktrees(remove, prune_metadata, min_idle_days)

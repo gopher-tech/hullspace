@@ -96,7 +96,7 @@ export async function mockInvoke<T>(cmd: string, args?: Record<string, unknown>)
   await new Promise((r) => setTimeout(r, 250));
   const table: Record<string, unknown> = {
     disk: { total: 995 * GB, free: 52 * GB, purgeable: 3 * GB },
-    overview, default_root: "/Users/me/dev", scan: overview, plan, worktree_rows: worktrees, cache_list: caches,
+    overview, default_root: "/Users/me", scan: overview, plan, worktree_rows: worktrees, cache_list: caches,
     security_scan: security, quarantine_view: quarantine, cancel: null, stop_job: null,
     backups_view: { target: "nas:/volume1/backups/hullspace", kinds: ["rust-target", "unity-library"], all_kinds: ["node-modules", "rust-target", "unity-library", "worktree"], records: [{ id: "1796240000-ab12cd34", at: 1796240000, original: "/Users/me/dev/game/unity/Library", what: "unity-library", bytes: 11.8 * GB, archive: "nas:/volume1/backups/hullspace/dev/game/unity/Library@1796240000.tar.zst", archive_bytes: 4.1 * GB, sha256: "ab12cd34" }] },
     backup_check: null, backup_save: null,

@@ -120,7 +120,7 @@ pub fn estimate(idx: &Index, progress: &(dyn Fn(String) + Sync)) -> Result<Migra
             .into_iter()
             .map(|r| MigrateProject {
                 project: r.a.project.clone(),
-                rel: r.a.project.strip_prefix(&idx.root).unwrap_or(&r.a.project).display().to_string(),
+                rel: idx.rel(&r.a.project),
                 package_manager: r.a.package_manager.clone(),
                 savings: r.savings,
                 notes: r.notes,

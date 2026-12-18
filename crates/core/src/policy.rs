@@ -32,6 +32,25 @@ impl Default for Backup {
     }
 }
 
+/// What `hullspace offload` offers to archive to the backup target: things that aren't build output
+/// and can't be recreated, so they only ever leave this Mac as a verified archive.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Offload {
+    /// Files at least this big (MB) are listed.
+    pub large_file_mb: u64,
+    /// ...and offered when neither modified nor opened for this many days.
+    pub large_file_idle_days: u64,
+    /// Projects (git checkouts and project folders) with no activity for this many days.
+    pub dormant_days: u64,
+}
+
+impl Default for Offload {
+    fn default() -> Self {
+        Offload { large_file_mb: 500, large_file_idle_days: 90, dormant_days: 180 }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Policy {
     /// Days quarantined items are kept before `hullspace purge` offers to delete them.
@@ -40,6 +59,8 @@ pub struct Policy {
     pub hard_floor_days: u64,
     #[serde(default)]
     pub backup: Backup,
+    #[serde(default)]
+    pub offload: Offload,
     pub rules: BTreeMap<String, Rule>,
 }
 
@@ -63,7 +84,7 @@ impl Default for Policy {
             };
             rules.insert(kind.slug().to_string(), r);
         }
-        Policy { quarantine_days: 7, hard_floor_days: 2, backup: Backup::default(), rules }
+        Policy { quarantine_days: 7, hard_floor_days: 2, backup: Backup::default(), offload: Offload::default(), rules }
     }
 }
 

@@ -285,7 +285,8 @@ pub fn scan(root: &Path, online: bool, progress: &(dyn Fn(String) + Sync)) -> Re
     let mut venvs = Vec::new();
     let mut project_dirs = Vec::new();
     let mut cargo_locks = Vec::new();
-    let mut walker = WalkDir::new(&root).follow_links(false).into_iter();
+    let home = crate::util::home().canonicalize().unwrap_or_else(|_| crate::util::home());
+    let mut walker = WalkDir::new(&root).follow_links(false).same_file_system(true).into_iter();
     let mut seen = 0usize;
     while let Some(entry) = walker.next() {
         let Ok(entry) = entry else { continue };
@@ -301,7 +302,7 @@ pub fn scan(root: &Path, online: bool, progress: &(dyn Fn(String) + Sync)) -> Re
         if !entry.file_type().is_dir() {
             continue;
         }
-        if entry.file_name() == ".git" {
+        if entry.file_name() == ".git" || (entry.depth() > 0 && crate::scope::prune(path, &home).is_some()) {
             walker.skip_current_dir();
             continue;
         }

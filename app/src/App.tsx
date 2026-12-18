@@ -4,7 +4,7 @@ import { api, KIND_LABEL, type Disk, type StatsStatus, type Kind, type JobId, ty
 import { JOB_LABEL, JOB_TAB, JobsProvider, useJobs, useNow, eta, fmtDuration } from "@/lib/jobs";
 import { Bar, JobProgress } from "@/components/JobProgress";
 import { ConsentProvider } from "@/components/Consent";
-import { Button, Input, Tip, TooltipProvider } from "@/components/ui";
+import { Button, Tip, TooltipProvider } from "@/components/ui";
 import { cn, human } from "@/lib/utils";
 import { OverviewView } from "@/views/Overview";
 import { ArtifactsView } from "@/views/Artifacts";
@@ -53,7 +53,7 @@ function Shell() {
   const [disk, setDisk] = React.useState<DiskReading>({ data: null, at: 0, error: "", reading: false });
   const [overview, setOverview] = React.useState<Overview | null>(null);
   const [savings, setSavings] = React.useState<Savings | null>(null);
-  const [root, setRoot] = React.useState("");
+  const [root, setRoot] = React.useState(""); // home folder; the security scan still takes a folder
   const [error, setError] = React.useState("");
   // Bumped after any consented change so every view refetches.
   const [version, setVersion] = React.useState(0);
@@ -110,7 +110,7 @@ function Shell() {
 
   const scan = async () => {
     setError("");
-    const o = await start("scan", () => api.scan(root));
+    const o = await start("scan", () => api.scan());
     if (o) {
       setOverview(o);
       await refreshDisk();
@@ -163,13 +163,14 @@ function Shell() {
 
           <main className="flex min-w-0 flex-1 flex-col">
             <header className="flex items-center gap-2 border-b px-5 py-2.5">
-              <Input className="max-w-md font-mono text-xs" value={root} onChange={(e) => setRoot(e.target.value)} aria-label="Folder to scan" />
-              <Button onClick={scan} disabled={scanning || !root}>
+              <Button onClick={scan} disabled={scanning}>
                 {scanning ? <Loader2 className="animate-spin" /> : <RefreshCw />}
                 {scanning ? "Scanning…" : "Scan"}
               </Button>
               <span className="truncate text-xs text-muted-foreground">
-                {overview ? `Last scan ${overview.age_hours === 0 ? "under an hour" : `${overview.age_hours}h`} ago · read-only` : "Scans are read-only"}
+                {overview
+                  ? `Your home folder · last scan ${overview.age_hours === 0 ? "under an hour" : `${overview.age_hours}h`} ago · read-only`
+                  : "Scans your whole home folder · read-only"}
               </span>
             </header>
             {jobs.scan.status !== "idle" && jobs.scan.status !== "done" && <JobProgress id="scan" className="mx-5 mt-3" />}
